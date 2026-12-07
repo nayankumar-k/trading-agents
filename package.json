@@ -1,0 +1,14 @@
+{
+  "name": "trading-agents",
+  "version": "1.0.0",
+  "description": "Dynamic market monitors for options/commodities: entry/exit signals from technical analysis, charts in a local UI, Telegram notifications.",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node tests/ta.test.js && node tests/sizing.test.js && node tests/agent.test.js && node tests/learner.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {}
+}

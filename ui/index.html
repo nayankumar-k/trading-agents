@@ -1,0 +1,2072 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trading Agents v2 — Multi-Factor Scalper Terminal</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080b10;
+      --panel: #0f141c;
+      --panel2: #141b26;
+      --border: #1e2736;
+      --border2: #2c384e;
+      --text: #e6edf5;
+      --muted: #7f8ca0;
+      --green: #22c55e;
+      --teal: #26a69a;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --blue: #3b82f6;
+      --cyan: #22d3ee;
+      --purple: #a78bfa;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background:
+        radial-gradient(1000px 420px at -5% -10%, rgba(59, 130, 246, 0.14), transparent 60%),
+        radial-gradient(900px 400px at 105% 0%, rgba(38, 166, 154, 0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font: 12.5px/1.45 "Inter", "Segoe UI", system-ui, sans-serif;
+    }
+
+    code, .mono { font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .pos { color: var(--teal); }
+    .neg { color: var(--red); }
+    .warn { color: var(--amber); }
+    .muted { color: var(--muted); }
+    .small { font-size: 11px; }
+
+    header {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 18px;
+      background: rgba(10, 14, 21, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 30; flex-wrap: wrap;
+    }
+
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand h1 {
+      font-size: 15px; margin: 0; font-weight: 700; letter-spacing: .01em;
+      background: linear-gradient(90deg, #60a5fa, #2dd4bf);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+
+    .verBadge {
+      font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 5px;
+      background: rgba(59, 130, 246, 0.14); color: #60a5fa;
+      border: 1px solid rgba(59, 130, 246, 0.3);
+    }
+
+    .headerRight { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+      border-radius: 999px; font-size: 11px; font-weight: 600;
+      border: 1px solid var(--border2); background: var(--panel);
+    }
+    .pill.live { border-color: rgba(38,166,154,.4); background: rgba(38,166,154,.12); color: #2dd4bf; }
+    .pill.stale { border-color: rgba(239,68,68,.4); background: rgba(239,68,68,.12); color: #f87171; }
+    .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+    .btn {
+      background: var(--panel2); color: var(--text);
+      border: 1px solid var(--border2); padding: 5px 11px;
+      border-radius: 7px; cursor: pointer; font-size: 11.5px; font-weight: 600; transition: all .15s;
+    }
+    .btn:hover { border-color: #4b5e7c; background: #1a2332; }
+    .btn.primary { background: linear-gradient(135deg, #0d9488, #0f766e); border-color: transparent; color: #fff; }
+    .btn.danger { background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.35); color: #fca5a5; }
+    .btn.active { background: rgba(59,130,246,0.18); border-color: #3b82f6; color: #93c5fd; }
+
+    .shell { max-width: 1620px; margin: 0 auto; padding: 12px 16px 36px; display: flex; flex-direction: column; gap: 12px; }
+
+    #errorBanner {
+      display: none; padding: 8px 14px; border-radius: 8px;
+      background: rgba(239,68,68,0.14); border: 1px solid rgba(239,68,68,0.4);
+      color: #fca5a5; justify-content: space-between; align-items: center;
+    }
+
+    .kpiGrid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+    .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+    .kpi .lbl { color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+    .kpi .val { font-size: 18px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .kpi .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
+    .progTrack { height: 5px; background: #1c2432; border-radius: 99px; overflow: hidden; margin-top: 6px; }
+    .progFill { height: 100%; background: linear-gradient(90deg, #2dd4bf, #3b82f6); transition: width .3s; }
+
+    .scannerGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+    .scanCard {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 12px; cursor: pointer; transition: all .15s; position: relative;
+    }
+    .scanCard:hover { border-color: #3a4a66; transform: translateY(-1px); }
+    .scanCard.selected { border-color: #3b82f6; background: linear-gradient(180deg, rgba(59,130,246,0.10), var(--panel)); box-shadow: 0 0 0 1px rgba(59,130,246,0.25); }
+    .scanTop { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .scanSym { font-weight: 700; font-size: 13px; }
+    .scanPrice { font-size: 16px; font-weight: 700; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+    .scanMeta { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .scoreBar { height: 4px; background: #1a2230; border-radius: 99px; overflow: hidden; margin-top: 6px; }
+    .scoreFill { height: 100%; transition: width .3s; }
+
+    /* Live-tick feedback: price cells pulse green/red only when the number actually moves. */
+    @keyframes tickUp { from { background: rgba(34,197,94,.28); } to { background: transparent; } }
+    @keyframes tickDown { from { background: rgba(239,68,68,.28); } to { background: transparent; } }
+    .tickUp { animation: tickUp 900ms ease-out; border-radius: 4px; }
+    .tickDown { animation: tickDown 900ms ease-out; border-radius: 4px; }
+    .fresh { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 700; letter-spacing: .03em; }
+    .fresh.live { color: #4ade80; }
+    .fresh.delay { color: #fbbf24; }
+    .fresh.stale { color: #f87171; }
+    .liveDot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 0 rgba(74,222,128,.7); }
+    .fresh.live .liveDot { animation: pulseDot 1.6s infinite; }
+    @keyframes pulseDot {
+      0% { box-shadow: 0 0 0 0 rgba(74,222,128,.65); }
+      70% { box-shadow: 0 0 0 6px rgba(74,222,128,0); }
+      100% { box-shadow: 0 0 0 0 rgba(74,222,128,0); }
+    }
+
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px;
+      border-radius: 999px; font-size: 10px; font-weight: 700;
+      letter-spacing: .04em; text-transform: uppercase;
+    }
+    .b-green { background: rgba(34,197,94,.14); color: #4ade80; border: 1px solid rgba(34,197,94,.3); }
+    .b-red { background: rgba(239,68,68,.14); color: #f87171; border: 1px solid rgba(239,68,68,.3); }
+    .b-amber { background: rgba(245,158,11,.14); color: #fbbf24; border: 1px solid rgba(245,158,11,.3); }
+    .b-blue { background: rgba(59,130,246,.14); color: #60a5fa; border: 1px solid rgba(59,130,246,.3); }
+    .b-muted { background: rgba(127,140,160,.12); color: #94a3b8; border: 1px solid rgba(127,140,160,.25); }
+
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 12px; align-items: start; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+    .cardHead { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+    .cardTitle { font-size: 13px; font-weight: 700; color: #dbe7f5; margin: 0; }
+
+    .chartShell { position: relative; }
+    .chartToolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .segGroup { display: inline-flex; background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 2px; gap: 2px; }
+    .segBtn { background: transparent; border: none; color: var(--muted); padding: 4px 9px; border-radius: 5px; cursor: pointer; font-size: 11px; font-weight: 600; }
+    .segBtn.active { background: var(--panel2); color: var(--text); }
+
+    .chartHud { display: flex; gap: 12px; flex-wrap: wrap; padding: 6px 10px; margin-bottom: 6px; background: rgba(10,14,21,0.75); border: 1px solid var(--border); border-radius: 7px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+    .chartStack { display: flex; flex-direction: column; gap: 6px; }
+    .chartPane { background: #0b0f16; border: 1px solid var(--border); border-radius: 8px; padding: 3px; position: relative; }
+    .paneTag { position: absolute; top: 6px; left: 10px; z-index: 4; font-size: 10px; font-weight: 700; color: var(--muted); pointer-events: none; background: rgba(11,15,22,0.75); padding: 1px 6px; border-radius: 4px; }
+
+    .sideRail { display: flex; flex-direction: column; gap: 12px; }
+    .scoreHero { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; background: var(--panel2); border-radius: 8px; border: 1px solid var(--border2); }
+    .scoreBig { font-size: 28px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+    .checkList { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+    .checkRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 9px; border-radius: 7px; background: #0c1017; border: 1px solid #18202d; font-size: 11.5px; }
+    .checkLeft { display: flex; align-items: center; gap: 7px; }
+    .checkIcon { font-weight: 800; width: 14px; text-align: center; }
+    .checkVal { text-align: right; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+    .posBox { background: #0c121b; border: 1px solid var(--border2); border-radius: 8px; padding: 10px 12px; }
+    .slTpBar { position: relative; height: 8px; background: #1b2434; border-radius: 99px; margin: 10px 0 6px; overflow: hidden; }
+    .slTpDot { position: absolute; top: 0; bottom: 0; width: 4px; background: #fff; border-radius: 2px; box-shadow: 0 0 6px #fff; }
+    .warnBox { padding: 7px 10px; border-radius: 7px; background: rgba(245,158,11,0.10); border: 1px solid rgba(245,158,11,0.28); color: #fcd34d; font-size: 11px; margin-top: 6px; }
+
+    .tabsHeader { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+    .tabBtns { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tabBtn { background: transparent; border: 1px solid transparent; color: var(--muted); padding: 5px 11px; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 600; }
+    .tabBtn.active { background: var(--panel2); border-color: var(--border2); color: var(--text); }
+
+    .tableWrap { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #161d29; font-size: 12px; }
+    th { position: sticky; top: 0; background: #121822; z-index: 2; color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; }
+    tr:hover td { background: rgba(255,255,255,0.02); }
+    tfoot td { position: sticky; bottom: 0; background: #121822; font-weight: 700; border-top: 1px solid var(--border2); }
+
+    .btGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .btBox { background: #0c1017; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+    .btStats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+
+    #toastStack { position: fixed; top: 62px; right: 16px; z-index: 50; display: flex; flex-direction: column; gap: 8px; max-width: 380px; pointer-events: none; }
+    .toastCard { pointer-events: auto; background: rgba(15,20,28,0.96); border: 1px solid var(--border2); border-left: 4px solid var(--blue); border-radius: 9px; padding: 10px 12px; box-shadow: 0 10px 28px rgba(0,0,0,0.45); backdrop-filter: blur(8px); }
+    .toastCard.pre { border-left-color: #f59e0b; }
+    .toastCard.entry { border-left-color: #22c55e; }
+    .toastCard.exit { border-left-color: #38bdf8; }
+    .toastCard.milestone { border-left-color: #22c55e; }
+    .toastCard.sl_warn { border-left-color: #f59e0b; }
+
+    @keyframes armedPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(245,158,11,0.35); }
+      50% { box-shadow: 0 0 0 5px rgba(245,158,11,0); }
+    }
+    .scanCard.armed { border-color: rgba(245,158,11,0.65); animation: armedPulse 2s infinite; }
+
+    @media (max-width: 1280px) {
+      .kpiGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .scannerGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .workspace { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 720px) {
+      .kpiGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .scannerGrid { grid-template-columns: 1fr; }
+      .btGrid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+
+<body>
+  <header>
+    <div class="brand">
+      <h1>TRADING AGENTS</h1>
+      <span class="verBadge">MULTI-FACTOR v2 · BIDIRECTIONAL</span>
+      <span id="fxBadge" class="pill muted">USD/INR —</span>
+    </div>
+    <div class="headerRight">
+      <button id="tgHeaderBtn" class="btn" title="Configure Telegram Bot &amp; Notifications">✈️ TG: SETUP</button>
+      <button id="geminiHeaderBtn" class="btn" onclick="setGeminiKey()" title="Set Gemini API Key (auto-used when Ollama is offline)">🔑 Gemini: SETUP</button>
+      <button id="alertPermBtn" class="btn active" title="Enable Desktop Notifications &amp; Sound Chime">🔔 Alerts: ON</button>
+      <span id="aiPill" class="pill muted"><span class="dot"></span><span id="aiPillText">AI · qwen3.5:4b</span></span>
+      <button id="aiModeBtn" class="btn active" title="Toggle AI Gate Mode">AI: VETO</button>
+      <span id="feedPill" class="pill live"><span class="dot"></span><span id="feedText">CONNECTING</span></span>
+      <span id="nextPollText" class="muted small mono"></span>
+      <button id="cycleBtn" class="btn primary">Run Cycle</button>
+      <button id="pauseBtn" class="btn">Pause</button>
+      <button id="dryBtn" class="btn">Auto-Execute</button>
+    </div>
+  </header>
+  <div id="toastStack"></div>
+
+  <div class="shell">
+    <div id="errorBanner"><span id="errorText" class="small"></span><button class="btn" onclick="this.parentElement.style.display='none'">Dismiss</button></div>
+
+    <!-- Hero KPI Strip -->
+    <div id="kpiGrid" class="kpiGrid"></div>
+
+    <!-- 5-Symbol Live Market Scanner -->
+    <div id="scannerGrid" class="scannerGrid"></div>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <div class="card chartShell">
+        <div class="chartToolbar">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <span id="chartSymTitle" style="font-size:14px;font-weight:700">NIFTY50</span>
+            <span id="mktBadge" class="badge b-muted">—</span>
+            <div class="segGroup" id="tfGroup">
+              <button class="segBtn" data-tf="1m">1m</button>
+              <button class="segBtn active" data-tf="5m">5m</button>
+              <button class="segBtn" data-tf="15m">15m</button>
+              <button class="segBtn" data-tf="1h">1h</button>
+            </div>
+            <div class="segGroup" id="viewGroup">
+              <button class="segBtn active" data-view="price">Price &amp; Signals</button>
+              <button class="segBtn" data-view="equity">Wallet Equity Curve</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap" id="overlayToggles">
+            <button class="btn active" data-ov="zones">Entry / Risk / TP Boxes</button>
+            <button class="btn active" data-ov="sdzones">Supply / Demand Zones</button>
+            <button class="btn active" data-ov="patterns">Patterns</button>
+            <button class="btn active" data-ov="ema">EMA 20/50</button>
+            <button class="btn active" data-ov="supertrend">Supertrend</button>
+            <button class="btn active" data-ov="pivots">Pivots</button>
+            <button class="btn active" data-ov="rsi">RSI</button>
+            <button class="btn active" data-ov="adx">ADX</button>
+          </div>
+        </div>
+
+        <div id="patternBanner" style="margin-bottom:8px;padding:8px 11px;border-radius:8px;background:#0c111a;border:1px solid var(--border2);font-size:11.5px"></div>
+        <div id="optionPlanBanner" style="display:none;margin-bottom:8px;padding:8px 11px;border-radius:8px;background:#0b1220;border:1px solid #1e3a5f;font-size:11.5px"></div>
+        <div id="chartHud" class="chartHud"></div>
+        <div id="priceChartContainer" class="chartStack"></div>
+        <div id="equityChartContainer" style="display:none">
+          <div id="walletSummaryStrip" style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-bottom:8px"></div>
+          <div id="equityChartHost" class="chartPane" style="height:370px"></div>
+        </div>
+      </div>
+
+      <div class="sideRail">
+        <!-- AI Insight Card -->
+        <div class="card" id="aiInsightCard">
+          <div class="cardHead">
+            <h3 class="cardTitle">AI Gate — Qwen / Gemini</h3>
+            <span id="aiVerdictBadge" class="badge b-muted">STANDBY</span>
+          </div>
+          <div id="aiInsightBody" class="small muted">AI runs automatically on setups ≥ 60 score.</div>
+          <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <select id="aiProviderSelect" style="background:var(--bg);color:var(--text);border:1px solid var(--border2);padding:4px 6px;border-radius:6px;font-size:11px">
+              <option value="auto">Auto (Ollama → Gemini)</option>
+              <option value="ollama">Ollama (Local)</option>
+              <option value="gemini">Gemini (Cloud)</option>
+            </select>
+            <button id="aiAnalyzeBtn" class="btn primary" style="padding:4px 9px;font-size:11px" onclick="analyzeNow()">Review Setup</button>
+          </div>
+          <div style="margin-top:6px;display:flex;gap:6px;align-items:center">
+            <input id="aiAskInput" placeholder="Ask Ollama or Gemini for consultation..." onkeydown="if(event.key==='Enter')askAiCopilot()" style="flex:1;background:var(--bg);color:var(--text);border:1px solid var(--border2);padding:4px 7px;border-radius:6px;font-size:11px">
+            <button id="aiAskBtn" class="btn" style="padding:4px 9px;font-size:11px" onclick="askAiCopilot()">Ask</button>
+          </div>
+          <div id="aiAskAnswer" class="small" style="display:none;margin-top:6px;padding:7px 9px;border-radius:6px;background:#0c1424;border:1px solid #1e3a5f;color:#e2e8f0;line-height:1.45"></div>
+        </div>
+
+        <!-- Decision Intelligence -->
+        <div class="card" id="decisionCard">
+          <div class="cardHead"><h3 class="cardTitle">Decision Intelligence</h3></div>
+          <div class="muted small">Waiting for bars...</div>
+        </div>
+
+        <!-- Active Position -->
+        <div class="card" id="positionCard">
+          <div class="cardHead"><h3 class="cardTitle">Active Position</h3><span class="badge b-muted">FLAT</span></div>
+          <div class="muted small">No open position.</div>
+        </div>
+
+        <!-- Data Quality -->
+        <div class="card" id="qualityCard">
+          <div class="cardHead"><h3 class="cardTitle">Data Quality</h3></div>
+          <div class="muted small">No diagnostics yet</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Tabbed Drawer -->
+    <div class="card" style="padding:14px 16px">
+      <div class="tabsHeader" id="drawerTabs">
+        <div class="tabBtns">
+          <button class="tabBtn active" data-tab="positions">Positions</button>
+          <button class="tabBtn" data-tab="alerts">🔔 Alerts <span id="alertBadge" class="badge b-amber" style="display:none">0</span></button>
+          <button class="tabBtn" data-tab="timeline">Wallet Timeline</button>
+          <button class="tabBtn" data-tab="journal">Journal</button>
+          <button class="tabBtn" data-tab="playbook">AI Playbook</button>
+          <button class="tabBtn" data-tab="blotter">Blotter</button>
+          <button class="tabBtn" data-tab="signals">Signals</button>
+          <button class="tabBtn" data-tab="backtest">Backtest</button>
+          <button class="tabBtn" data-tab="logs">Logs</button>
+        </div>
+        <button id="runBtBtn" class="btn primary" style="display:none" onclick="runBacktest()">Run Backtest on Selected</button>
+      </div>
+      <div id="drawerBody"></div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4/dist/lightweight-charts.standalone.production.min.js"></script>
+  <script>
+// ==================== STATE ====================
+const state = {
+  symbol: null,
+  tf: '5m',
+  view: 'price',
+  tab: 'positions',
+  overlays: { zones: true, sdzones: true, patterns: true, ema: true, supertrend: true, pivots: true, rsi: true, adx: true },
+  status: null,
+  scanner: null,
+  barsRes: null,
+  portfolio: null,
+  journal: { entries: [], analytics: null },
+  editingJournalId: null,
+  playbook: { rules: [], shadows: [], calibration: null },
+  tgStatus: null,
+  tgMsg: '',
+  alerts: [],
+  alertsEnabled: true,
+  signals: [],
+  logs: [],
+  backtest: null,
+  chartCtx: null,
+  eqChartCtx: null,
+  lastScanPrices: {},
+  lastBarMap: new Map()
+}
+
+// ==================== FORMATTERS ====================
+const inrFmt = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const inr0Fmt = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
+const pxFmt = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const fmtINR = (v, d = 2) => Number.isFinite(Number(v)) && v !== null ? (d === 0 ? inr0Fmt : inrFmt).format(Number(v)) : '—'
+const fmtSignedINR = (v) => Number.isFinite(Number(v)) && v !== null ? (Number(v) >= 0 ? '+' : '−') + fmtINR(Math.abs(Number(v))) : '—'
+const fmtPx = (v, cur = '') => {
+  const n = Number(v)
+  if (v === null || v === undefined || !Number.isFinite(n)) return '—'
+  const prefix = cur === 'USD' ? '$' : cur === 'INR' ? '₹' : ''
+  return prefix + pxFmt.format(n)
+}
+const fmtNum = (v, d = 2) => (v === null || v === undefined || !Number.isFinite(Number(v))) ? '—' : Number(v).toFixed(d)
+const pnlCls = (v) => Number(v) > 0 ? 'pos' : Number(v) < 0 ? 'neg' : ''
+const sec = (iso) => Math.floor(Date.parse(iso) / 1000)
+const fmtT = (iso) => iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false }) : '—'
+const fmtTime = (iso) => iso ? new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false }) : '—'
+const agoSec = (iso) => iso ? Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000)) : null
+const fmtAgo = (s) => s === null ? '—' : s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s/60)}m ${s%60}s` : `${Math.floor(s/3600)}h`
+
+async function api(path, opts = {}, timeoutMs = 10000) {
+  const r = await fetch(path, { signal: AbortSignal.timeout(timeoutMs), ...opts })
+  if (!r.ok) throw new Error(`${path} -> ${r.status}`)
+  return r.json()
+}
+
+function showError(msg) {
+  const b = document.getElementById('errorBanner')
+  document.getElementById('errorText').textContent = msg
+  b.style.display = 'flex'
+}
+
+// ==================== RENDERERS ====================
+function renderHeader(st) {
+  const fx = st.fxRates?.USDINR
+  const fxBadge = document.getElementById('fxBadge')
+  fxBadge.textContent = fx ? `USD/INR ₹${fmtNum(fx.rate, 2)} ${fx.live ? 'LIVE' : 'EST'}` : 'USD/INR —'
+
+  const age = agoSec(st.lastFetchAt?.[state.symbol])
+  const pill = document.getElementById('feedPill')
+  const stale = age === null || age > 180
+  pill.className = `pill ${stale ? 'stale' : 'live'}`
+  document.getElementById('feedText').textContent = st.paused ? 'PAUSED' : (stale ? `STALE · ${fmtAgo(age)}` : `LIVE · ${fmtAgo(age)}`)
+
+  const pauseBtn = document.getElementById('pauseBtn')
+  pauseBtn.textContent = st.paused ? 'Resume' : 'Pause'
+  pauseBtn.classList.toggle('warn', Boolean(st.paused))
+
+  const dryBtn = document.getElementById('dryBtn')
+  dryBtn.textContent = st.dryRun ? 'Dry-Run Only' : 'Auto-Execute'
+  dryBtn.classList.toggle('active', !st.dryRun)
+
+  if (st.ai) {
+    const modeBtn = document.getElementById('aiModeBtn')
+    const modeLabel = st.ai.mode === 'VETO_ACTIVE' ? 'AI: VETO' : st.ai.mode === 'ADVISORY' ? 'AI: ADVISORY' : 'AI: OFF'
+    modeBtn.textContent = modeLabel
+    modeBtn.className = `btn ${st.ai.mode === 'VETO_ACTIVE' ? 'active' : st.ai.mode === 'ADVISORY' ? 'warn' : ''}`
+
+    const gemBtn = document.getElementById('geminiHeaderBtn')
+    if (gemBtn) {
+      gemBtn.textContent = st.ai.hasGeminiKey ? '🔑 Gemini: ON' : '🔑 Gemini: SETUP'
+      gemBtn.className = st.ai.hasGeminiKey ? 'btn active' : 'btn'
+    }
+  }
+
+  const tgBtn = document.getElementById('tgHeaderBtn')
+  if (tgBtn && state.tgStatus?.telegram) {
+    const t = state.tgStatus.telegram
+    if (t.enabled && t.hasChatId) {
+      tgBtn.textContent = `✈️ TG: ${t.botUsername ? '@' + t.botUsername : 'ON'}`
+      tgBtn.className = 'btn active'
+    } else if (t.enabled) {
+      tgBtn.textContent = '✈️ TG: SEND /start'
+      tgBtn.className = 'btn warn'
+    } else {
+      tgBtn.textContent = '✈️ TG: SETUP'
+      tgBtn.className = 'btn'
+    }
+  }
+}
+
+function renderAiPanel(barsRes) {
+  const ai = barsRes?.ai || barsRes?.decision?.ai
+  const badge = document.getElementById('aiVerdictBadge')
+  const body = document.getElementById('aiInsightBody')
+  if (!ai) {
+    badge.className = 'badge b-muted'
+    badge.textContent = 'STANDBY'
+    body.innerHTML = `<span class="muted">No Qwen analysis yet for ${barsRes?.symbol || '—'}. Auto-runs on setups ≥ 60 or click <b>Analyze Now</b>.</span>`
+    return
+  }
+  const vCls = ai.verdict === 'APPROVE' ? 'b-green' : ai.verdict === 'VETO' ? 'b-red' : ai.verdict === 'CAUTION' ? 'b-amber' : 'b-muted'
+  badge.className = `badge ${vCls}`
+  badge.textContent = ai.status === 'OFF' ? 'OFF' : ai.verdict
+  const flags = (ai.riskFlags || []).length
+    ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px">${ai.riskFlags.map((f) => `<span class="badge b-amber">${f}</span>`).join('')}</div>`
+    : ''
+  const memBadge = ai.ruleRef || (ai.matchedRules || []).length
+    ? `<div class="small" style="margin-top:5px;color:#fcd34d">🧠 Playbook Memory: ${ai.ruleRef || (ai.matchedRules || []).join(' · ')}</div>`
+    : ''
+  body.innerHTML = `
+    <div style="color:#e2e8f0;line-height:1.45">${ai.thesis || '—'}</div>
+    ${memBadge}
+    ${flags}
+    <div class="small muted" style="margin-top:6px;display:flex;justify-content:space-between">
+      <span>Model: <b>${ai.model || 'qwen'}</b> · Action: <b>${ai.suggestedAction || '—'}</b></span>
+      <span>${ai.latencyMs ? ai.latencyMs + 'ms' : ''}${ai.cached ? ' (cached)' : ''}</span>
+    </div>`
+}
+
+function renderKpis(p, st) {
+  if (!p) return
+  const capUsedPct = p.equity > 0 ? Math.min(100, ((p.utilizedCapital || 0) / p.equity) * 100) : 0
+  const totalFeeDrag = (p.chargesPaid || 0) + (p.estOpenCharges || 0)
+  const freeCls = (p.remainingCash || 0) > 500 ? 'pos' : 'warn'
+  const netMtm = p.netUnrealizedPnl ?? p.unrealizedPnl ?? 0
+  const openCnt = (p.positions || []).length
+  document.title = `${netMtm >= 0 ? '+' : ''}₹${Math.round(netMtm)} MTM · ${openCnt} Open | Trading Agents`
+  document.getElementById('kpiGrid').innerHTML = `
+    <div class="kpi">
+      <div class="lbl" style="display:flex;justify-content:space-between;align-items:center">
+        <span>Net Live Wallet</span>
+        <span style="display:flex;gap:3px">
+          <button class="btn" style="padding:1px 5px;font-size:10px" title="Add ₹5,000" onclick="adjustWallet('deposit', 5000)">+5k</button>
+          <button class="btn" style="padding:1px 5px;font-size:10px" title="Withdraw ₹5,000" onclick="adjustWallet('withdraw', 5000)">−5k</button>
+          <button class="btn" style="padding:1px 5px;font-size:10px" title="Set custom wallet amount" onclick="adjustWallet('prompt')">Edit</button>
+        </span>
+      </div>
+      <div class="val">${fmtINR(p.netLiveEquity ?? p.equity)}</div>
+      <div class="sub ${pnlCls(p.returnPct)}">${p.returnPct >= 0 ? '+' : ''}${fmtNum(p.returnPct)}% (cash ${fmtINR(p.equity, 0)})</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Wallet Utilized &amp; Remaining</div>
+      <div class="val ${freeCls}">${fmtINR(p.remainingCash ?? p.equity, 0)} <span class="small muted">free</span></div>
+      <div class="sub">Used ${fmtINR(p.utilizedCapital || 0, 0)} (${fmtNum(p.utilizationPct || 0, 0)}%)${p.overUtilizedInr > 0 ? ` · <span class="neg">+${fmtINR(p.overUtilizedInr,0)} over</span>` : ''}</div>
+      <div class="progTrack"><div class="progFill" style="width:${capUsedPct.toFixed(0)}%;background:${capUsedPct>=95?'#ef4444':'#3b82f6'}"></div></div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Open MTM (After Est Fees)</div>
+      <div class="val ${pnlCls(p.netUnrealizedPnl ?? p.unrealizedPnl)}">${fmtSignedINR(p.netUnrealizedPnl ?? p.unrealizedPnl)}</div>
+      <div class="sub">Gross ${fmtSignedINR(p.unrealizedPnl)} · Fee ~${fmtINR(p.estOpenCharges || 0)}</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Win Rate &amp; PF</div>
+      <div class="val">${p.winRate === null ? '—' : fmtNum(p.winRate, 0) + '%'}</div>
+      <div class="sub">${p.wins}W / ${p.losses}L · PF ${p.profitFactor ? fmtNum(p.profitFactor, 2) : '—'}</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Portfolio Risk Budget</div>
+      <div class="val">${fmtINR(p.openRiskTotal, 0)} <span class="small muted">/ ${fmtINR((p.equity * p.maxPortfolioRiskPercent)/100, 0)}</span></div>
+      <div class="sub">Notional deployed: ${fmtINR(p.totalNotionalDeployed || 0, 0)}</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Tax &amp; Brokerage Drag</div>
+      <div class="val neg">${fmtINR(p.chargesPaid)}</div>
+      <div class="sub">+ ~${fmtINR(p.estOpenCharges || 0)} open · Total −${fmtINR(totalFeeDrag)}</div>
+    </div>`
+}
+
+function feedFreshness(lastBarTime, intervalMin, lastFetchAt) {
+  const age = agoSec(lastBarTime)
+  const fetchAge = agoSec(lastFetchAt)
+  if (age === null) return { cls: 'stale', text: 'no data', age }
+  const liveWindow = (Number(intervalMin) || 5) * 60 + 90
+  if (age <= liveWindow) return { cls: 'live', text: fetchAge !== null && fetchAge <= 180 ? `live ${fmtAgo(fetchAge)}` : 'live', age }
+  if (age <= 30 * 60) return { cls: 'delay', text: `late ${Math.round(age / 60)}m`, age }
+  return { cls: 'stale', text: `stale ${fmtAgo(age)}`, age }
+}
+
+function renderScanner(scanner) {
+  if (!scanner?.items) return
+  const html = scanner.items.map((it) => {
+    const selected = it.symbol === state.symbol ? 'selected' : ''
+    const isArmed = it.verdict === 'ARMED'
+    const vBadge = it.verdict.startsWith('ENTER') ? 'b-green' : isArmed ? 'b-amber' : it.verdict === 'BLOCKED' ? 'b-red' : it.verdict === 'HOLD_POSITION' ? 'b-blue' : 'b-amber'
+    const sColor = it.score >= 68 ? '#22c55e' : it.score >= 45 ? '#f59e0b' : '#ef4444'
+    const qDot = it.qualityScore === null ? 'var(--muted)' : it.qualityScore >= 80 ? '#22c55e' : '#f59e0b'
+    const inrSub = it.currency !== 'INR' && it.inrPrice ? ` · ≈${fmtINR(it.inrPrice, 0)}` : ''
+    const trigTxt = isArmed && it.armedSetup?.triggerPrice ? ` · ⚡ ${fmtPx(it.armedSetup.triggerPrice, it.currency)}` : ''
+    const fresh = feedFreshness(it.lastBarTime, it.intervalMin, it.lastFetchAt)
+    const prevPrice = state.lastScanPrices[it.symbol]
+    const moved = prevPrice !== undefined && it.lastPrice !== null && Number.isFinite(Number(prevPrice)) &&
+      Math.abs(Number(it.lastPrice) - Number(prevPrice)) > 1e-9
+    const flash = moved ? (Number(it.lastPrice) > Number(prevPrice) ? 'tickUp' : 'tickDown') : ''
+    state.lastScanPrices[it.symbol] = it.lastPrice
+    return `
+      <div class="scanCard ${selected} ${isArmed ? 'armed' : ''}" data-sym="${it.symbol}">
+        <div class="scanTop">
+          <span class="scanSym">${it.symbol} <span class="small muted">${it.currency}</span></span>
+          <span class="badge ${vBadge}">${isArmed ? '🔔 ARMED' : it.verdict.replace(/_/g, ' ')}</span>
+        </div>
+        <div class="scanPrice ${flash}">
+          ${fmtPx(it.lastPrice, it.currency)}
+          <span class="small ${pnlCls(it.change1hPct)}">${it.change1hPct !== null ? (it.change1hPct >= 0 ? '+' : '') + fmtNum(it.change1hPct) + '%' : ''}</span>
+        </div>
+        <div class="small muted">${it.regime.replace(/_/g, ' ')}${inrSub}${trigTxt}</div>
+        <div class="scoreBar"><div class="scoreFill" style="width:${it.score}%;background:${sColor}"></div></div>
+        <div class="scanMeta">
+          <span>Score <b>${it.score}</b>/100 · RSI ${fmtNum(it.rsi, 0)}</span>
+          <span style="display:flex;align-items:center;gap:6px">
+            <span class="fresh ${fresh.cls}" title="Data age of last ${it.intervalMin || 5}m bar"><span class="liveDot"></span>${fresh.text}</span>
+            ${it.position ? `<b class="${it.position.status==='long'?'pos':'neg'}">${it.position.status.toUpperCase()}</b>` : (it.marketStatus === 'open' ? 'OPEN' : 'CLOSED')}
+          </span>
+        </div>
+      </div>`
+  }).join('')
+  const grid = document.getElementById('scannerGrid')
+  grid.innerHTML = html
+  grid.querySelectorAll('.scanCard').forEach((el) => {
+    el.onclick = () => selectSymbol(el.dataset.sym)
+  })
+}
+
+function renderHud(bar, meta) {
+  if (!bar) {
+    document.getElementById('chartHud').innerHTML = '<span class="muted">Waiting for bars...</span>'
+    return
+  }
+  const cur = meta?.currency || ''
+  const stTxt = bar.supertrendDir === 1 ? '<span class="pos">ST BULL</span>' : bar.supertrendDir === -1 ? '<span class="neg">ST BEAR</span>' : '<span class="muted">ST —</span>'
+  const barAge = agoSec(bar.t)
+  const intervalSec = (Number(meta?.intervalMin) || 5) * 60
+  const ageCls = barAge === null ? 'muted' : barAge <= intervalSec + 90 ? 'pos' : barAge <= 30 * 60 ? 'warn' : 'neg'
+  const ageTxt = barAge === null ? '' : ` · <span class="${ageCls}">${barAge <= intervalSec + 90 ? 'live' : 'data ' + fmtAgo(barAge) + ' old'}</span>`
+  document.getElementById('chartHud').innerHTML = `
+    <span><b>O</b> ${fmtPx(bar.open, cur)}</span>
+    <span><b>H</b> ${fmtPx(bar.high, cur)}</span>
+    <span><b>L</b> ${fmtPx(bar.low, cur)}</span>
+    <span class="${pnlCls(bar.close - bar.open)}"><b>C</b> ${fmtPx(bar.close, cur)}</span>
+    <span class="warn"><b>EMA20</b> ${fmtPx(bar.ema20)}</span>
+    <span style="color:#a78bfa"><b>EMA50</b> ${fmtPx(bar.ema50)}</span>
+    ${stTxt}
+    <span><b>RSI</b> ${fmtNum(bar.rsi, 1)}</span>
+    <span><b>ADX</b> ${fmtNum(bar.adx, 1)}</span>
+    <span><b>ATR</b> ${fmtPx(bar.atr)}</span>
+    <span class="muted"><b>Bar</b> ${fmtTime(bar.t)} IST ${bar.isClosed === false ? '(forming)' : '(closed)'}${ageTxt}</span>`
+}
+
+function renderDecisionPanel(barsRes) {
+  const d = barsRes?.decision
+  const el = document.getElementById('decisionCard')
+  if (!d) {
+    el.innerHTML = `<div class="cardHead"><h3 class="cardTitle">Decision Intelligence</h3></div><div class="muted small">Waiting for sufficient bars...</div>`
+    return
+  }
+  const scoreColor = d.score >= 68 ? 'pos' : d.score >= 45 ? 'warn' : 'neg'
+  const vBadge = d.verdict.startsWith('ENTER') ? 'b-green' : d.verdict === 'BLOCKED' ? 'b-red' : d.verdict === 'HOLD_POSITION' ? 'b-blue' : 'b-amber'
+  const checksHtml = (d.checks || []).map((c) => `
+    <div class="checkRow">
+      <div class="checkLeft">
+        <span class="checkIcon ${c.passed ? 'pos' : 'neg'}">${c.passed ? '✓' : '✗'}</span>
+        <span>${c.label}</span>
+      </div>
+      <div class="checkVal">${c.value} <span class="muted">(${c.threshold})</span></div>
+    </div>`).join('')
+
+  el.innerHTML = `
+    <div class="cardHead">
+      <h3 class="cardTitle">Decision Intelligence</h3>
+      <span class="badge ${vBadge}">${d.verdict.replace(/_/g, ' ')}</span>
+    </div>
+    <div class="scoreHero">
+      <div>
+        <div class="small muted">CONFIDENCE SCORE (${String(d.directionBias || 'neutral').toUpperCase()})</div>
+        <div class="scoreBig ${scoreColor}">${d.score}<span class="small muted" style="font-size:13px">/100</span></div>
+        <div class="small muted" style="margin-top:3px">Long ${d.longScore ?? 0} · Short ${d.shortScore ?? 0}</div>
+      </div>
+      <div style="text-align:right">
+        <span class="badge b-blue">${String(d.regime || 'UNKNOWN').replace(/_/g, ' ')}</span>
+        <div class="small muted" style="margin-top:6px">15m: <b>${d.htf15mTrend}</b> · 1h: <b>${d.htf1hTrend}</b></div>
+        <div class="small muted">${d.usedClosedBar ? 'Evaluated on closed bar' : 'Live bar'}</div>
+      </div>
+    </div>
+    <div class="small" style="margin-top:8px;color:#cbd5e1">${d.summary || ''}</div>
+    <div class="checkList">${checksHtml}</div>`
+}
+
+function renderPositionPanel(barsRes, portfolio) {
+  const el = document.getElementById('positionCard')
+  const sym = barsRes?.symbol
+  const pos = (portfolio?.positions || []).find((p) => p.symbol === sym)
+  if (!pos) {
+    el.innerHTML = `<div class="cardHead"><h3 class="cardTitle">Active Position — ${sym || ''}</h3><span class="badge b-muted">FLAT</span></div>
+      <div class="muted small">No open position on ${sym}. Agent waits for score ≥ 68 with all hard risk gates green.</div>`
+    return
+  }
+  const cur = pos.currency || 'INR'
+  const span = Math.abs(pos.takeProfit - pos.stopLoss)
+  const pctAlong = span > 0
+    ? Math.max(0, Math.min(100, (pos.status === 'long' ? (pos.lastClose - pos.stopLoss) : (pos.stopLoss - pos.lastClose)) / span * 100))
+    : 50
+  el.innerHTML = `
+    <div class="cardHead">
+      <h3 class="cardTitle">Active Position — ${pos.symbol}</h3>
+      <span class="badge ${pos.status==='long'?'b-green':'b-red'}">${pos.status.toUpperCase()} · ${pos.trailStage || 'initial'}</span>
+    </div>
+    <div class="posBox">
+      <div style="display:flex;justify-content:space-between;align-items:baseline">
+        <span class="small muted">${pos.optionStrike ? `<b>${pos.optionLots}L ${pos.optionStrike}</b> @ ₹${pos.optionEntryPrem}` : `Qty ${fmtNum(pos.qty)} @ ${fmtPx(pos.entryPrice, cur)}`}</span>
+        <span class="${pnlCls(pos.mtm)}" style="font-size:16px;font-weight:700">${fmtSignedINR(pos.mtm)}</span>
+      </div>
+      ${pos.optionTargetProfitInr ? `<div class="small" style="margin-top:3px;display:flex;justify-content:space-between"><span class="pos">Target Profit: <b>+${fmtINR(pos.optionTargetProfitInr, 0)}</b></span><span class="neg">Option SL: <b>${fmtINR(pos.optionStopLossInr, 0)}</b></span></div>` : ''}
+      <div class="slTpBar"><div class="slTpDot" style="left:calc(${pctAlong.toFixed(1)}% - 2px)"></div></div>
+      <div style="display:flex;justify-content:space-between" class="small mono">
+        <span class="neg">SL ${fmtPx(pos.stopLoss, cur)}</span>
+        <span class="muted">R: ${pos.currentR !== null ? (pos.currentR>=0?'+':'') + fmtNum(pos.currentR, 2) + 'R' : '—'}</span>
+        <span class="pos">TP ${fmtPx(pos.takeProfit, cur)}</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px">
+        <span class="small muted">Risk ${fmtINR(pos.riskAmount)} · Value ${fmtINR(pos.entryValue, 0)}</span>
+        <button class="btn danger" onclick="closePos('${pos.symbol}')">Close Now</button>
+      </div>
+    </div>`
+}
+
+function renderQualityPanel(barsRes) {
+  const q = barsRes?.quality
+  const el = document.getElementById('qualityCard')
+  if (!q) {
+    el.innerHTML = `<div class="cardHead"><h3 class="cardTitle">Data Quality</h3></div><div class="muted small">No diagnostics yet</div>`
+    return
+  }
+  const qCls = q.qualityScore >= 80 ? 'b-green' : q.qualityScore >= 50 ? 'b-amber' : 'b-red'
+  const warns = (q.warnings || []).map((w) => `<div class="warnBox">⚠ ${w}</div>`).join('')
+  el.innerHTML = `
+    <div class="cardHead">
+      <h3 class="cardTitle">Data Quality &amp; Feed Health</h3>
+      <span class="badge ${qCls}">${q.qualityScore}/100</span>
+    </div>
+    <div class="small" style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+      <div>Provider: <b>${q.provider}</b></div>
+      <div>Bars: <b>${q.barCount}</b> (${q.lastBarClosed ? 'closed' : 'forming'})</div>
+      <div>Volume feed: <b>${q.hasVolume ? 'Yes' : 'No (0-vol)'}</b></div>
+      <div>Flat bars: <b>${q.flatBarPct}%</b></div>
+      <div>Outliers dropped: <b>${q.droppedCount}</b></div>
+      <div>Bar age: <b>${fmtAgo(q.lastBarAgeSec)}</b></div>
+    </div>
+    ${warns}`
+}
+
+// ==================== CHART ====================
+function disposeCharts() {
+  if (state.chartCtx) {
+    try { state.chartCtx.ro?.disconnect() } catch {}
+    try { state.chartCtx.main?.remove() } catch {}
+    state.chartCtx = null
+  }
+  document.getElementById('priceChartContainer').innerHTML = ''
+}
+
+function chartOpts(height) {
+  return {
+    height,
+    layout: { background: { color: '#080b10' }, textColor: '#8b9ab0' },
+    timeScale: { timeVisible: true, secondsVisible: false, borderColor: '#1e2736', rightOffset: 5 },
+    grid: { vertLines: { color: '#141b26' }, horzLines: { color: '#141b26' } },
+    rightPriceScale: { borderColor: '#1e2736' },
+    crosshair: { mode: LightweightCharts.CrosshairMode.Normal }
+  }
+}
+
+class ZoneBoxesPrimitive {
+  constructor(chartCtx) {
+    this._chartCtx = chartCtx
+    this._boxes = []
+    this._reqUpdate = null
+  }
+  attached(param) { this._series = param.series }
+  detached() { this._reqUpdate = null }
+  setBoxes(boxes) { this._boxes = boxes; try { this._reqUpdate?.() } catch {} }
+  updateAllViews() {}
+  paneViews() {
+    const self = this
+    return [{
+      zOrder() { return 'bottom' },
+      renderer() {
+        return {
+          draw(target) {
+            target.useBitmapCoordinateSpace((scope) => {
+              const c = scope.context
+              const { width: bw, height: bh } = scope.bitmapSize
+              const hr = scope.horizontalPixelRatio
+              const vr = scope.verticalPixelRatio || 1
+              const chartCtx = self._chartCtx
+              const bot = Math.round(bh * (1 - (chartCtx.priceBottomMargin || 0)))
+              c.save()
+              c.beginPath()
+              c.rect(0, 0, bw, bot)
+              c.clip()
+              const ts = chartCtx.main.timeScale()
+              const ser = chartCtx.candle
+              const startSec = chartCtx.barTimes?.[0] || 0
+              for (const b of self._boxes) {
+                const y1 = ser.priceToCoordinate(b.low)
+                const y2 = ser.priceToCoordinate(b.high)
+                if (y1 === null || y2 === null) continue
+                const yTop = Math.min(y1, y2) * vr
+                const yBot = Math.max(y1, y2) * vr
+                const boxH = Math.abs(yBot - yTop)
+                let left = 0
+                const xc = ts.timeToCoordinate(b.fromSec)
+                if (xc !== null) left = Math.max(0, xc * hr)
+                else left = b.fromSec < startSec ? 0 : Math.max(0, bw - 180 * hr)
+                const right = bw
+                const width = Math.max(20 * hr, right - left)
+                c.fillStyle = b.fill
+                c.fillRect(left, yTop, width, boxH)
+                if (b.border) {
+                  c.strokeStyle = b.border
+                  c.lineWidth = (b.lineWidth || 1) * vr
+                  c.setLineDash(b.dashed ? [5 * vr, 4 * vr] : [])
+                  c.strokeRect(left + 0.5, yTop + 0.5, Math.max(1, width - 1), Math.max(1, boxH - 1))
+                  c.setLineDash([])
+                }
+                if (b.label && boxH >= 14 * vr) {
+                  c.font = `700 ${Math.round(10 * vr)}px Inter, Segoe UI, sans-serif`
+                  const padX = 6 * hr
+                  const tw = c.measureText(b.label).width
+                  const lx = b.align === 'left' ? left + 8 * hr : Math.max(left + 6 * hr, right - tw - padX * 2 - 8 * hr)
+                  const ly = b.labelPos === 'bottom' ? Math.max(yTop + 2 * vr, yBot - 16 * vr) : yTop + 3 * vr
+                  c.fillStyle = b.pillBg || 'rgba(11,15,22,0.86)'
+                  c.fillRect(lx, ly, tw + padX * 2, 13.5 * vr)
+                  c.fillStyle = b.labelColor || '#e2e8f0'
+                  c.fillText(b.label, lx + padX, ly + 10 * vr)
+                }
+              }
+              c.restore()
+            })
+          }
+        }
+      }
+    }]
+  }
+}
+
+function applySingleChartMargins(ctx) {
+  const hasOsc = Boolean(state.overlays.rsi || state.overlays.adx)
+  const priceBottom = hasOsc ? 0.19 : 0.03
+  ctx.priceBottomMargin = priceBottom
+  ctx.main.priceScale('right').applyOptions({ scaleMargins: { top: 0.03, bottom: priceBottom } })
+  ctx.main.priceScale('vol').applyOptions({ scaleMargins: { top: Math.max(0.62, 0.90 - priceBottom), bottom: priceBottom } })
+  if (hasOsc) {
+    ctx.main.priceScale('osc').applyOptions({ scaleMargins: { top: 0.83, bottom: 0.01 } })
+  }
+  if (ctx.oscTag) {
+    const parts = []
+    if (state.overlays.rsi) parts.push('<span style="color:#fb923c">RSI(14)</span>')
+    if (state.overlays.adx) parts.push('<span style="color:#2dd4bf">ADX(14)</span>')
+    ctx.oscTag.innerHTML = parts.join(' · ')
+    ctx.oscTag.style.display = parts.length ? 'block' : 'none'
+    ctx.oscTag.style.top = '83%'
+  }
+}
+
+function ensureChart(symbol, tf) {
+  if (state.chartCtx && state.chartCtx.symbol === symbol && state.chartCtx.tf === tf) return state.chartCtx
+  disposeCharts()
+  if (typeof LightweightCharts === 'undefined') return null
+  const host = document.getElementById('priceChartContainer')
+  const pane = document.createElement('div')
+  pane.className = 'chartPane'
+  pane.innerHTML = `
+    <div class="paneTag">PRICE · EMA 20/50 · SUPERTREND · ZONES</div>
+    <div class="paneTag" id="singleOscTag" style="top:83%;left:10px"></div>`
+  host.appendChild(pane)
+
+  const main = LightweightCharts.createChart(pane, chartOpts(610))
+  const candle = main.addCandlestickSeries({
+    upColor: '#26a69a', downColor: '#ef4444',
+    borderUpColor: '#26a69a', borderDownColor: '#ef4444',
+    wickUpColor: '#26a69a', wickDownColor: '#ef4444', priceLineVisible: false
+  })
+  const volume = main.addHistogramSeries({ priceScaleId: 'vol', priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false })
+  const ema20 = main.addLineSeries({ color: '#f59e0b', lineWidth: 1.4, priceLineVisible: false, lastValueVisible: false })
+  const ema50 = main.addLineSeries({ color: '#a78bfa', lineWidth: 1.4, priceLineVisible: false, lastValueVisible: false })
+  const supertrendLine = main.addLineSeries({ lineWidth: 2, priceLineVisible: false, lastValueVisible: false })
+
+  main.priceScale('osc').applyOptions({ visible: false })
+  const oscScale = () => ({ priceRange: { minValue: 0, maxValue: 100 } })
+  const rsiSeries = main.addLineSeries({ priceScaleId: 'osc', color: '#fb923c', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true, autoscaleInfoProvider: oscScale })
+  const adxSeries = main.addLineSeries({ priceScaleId: 'osc', color: '#2dd4bf', lineWidth: 1.4, priceLineVisible: false, lastValueVisible: true, autoscaleInfoProvider: oscScale })
+
+  const ctx = {
+    symbol, tf, main, candle, volume, ema20, ema50, supertrendLine, rsiSeries, adxSeries,
+    oscTag: document.getElementById('singleOscTag'),
+    priceLines: [], zonePrimitive: null, priceBottomMargin: 0.19, initialized: false, barTimes: []
+  }
+  if (typeof candle.attachPrimitive === 'function') {
+    ctx.zonePrimitive = new ZoneBoxesPrimitive(ctx)
+    candle.attachPrimitive(ctx.zonePrimitive)
+  }
+  applySingleChartMargins(ctx)
+
+  main.subscribeCrosshairMove((param) => {
+    if (!param?.time) {
+      const rows = state.barsRes?.bars || []
+      renderHud(rows[rows.length - 1], state.barsRes)
+      return
+    }
+    const bar = state.lastBarMap.get(param.time)
+    if (bar) renderHud(bar, state.barsRes)
+  })
+
+  const ro = new ResizeObserver((entries) => {
+    const w = entries[0]?.contentRect?.width
+    if (!w) return
+    try { ctx.main.applyOptions({ width: w - 8 }) } catch {}
+  })
+  ro.observe(host)
+  ctx.ro = ro
+  state.chartCtx = ctx
+  return ctx
+}
+
+const toLine = (rows, key) => rows.map((r) => ({ time: sec(r.t), value: Number(r[key]) })).filter((d) => Number.isFinite(d.value))
+
+function renderPatternBanner(barsRes) {
+  const el = document.getElementById('patternBanner')
+  if (!el) return
+  const tp = barsRes?.tradePlan
+  const armed = barsRes?.armedSetup
+  const cur = barsRes?.currency || 'INR'
+  if (!tp) {
+    el.innerHTML = '<span class="muted">Warming up chart patterns &amp; entry zone levels...</span>'
+    return
+  }
+  const zoneBadge = armed?.armed
+    ? '<span class="badge b-amber">🔔 ARMED — EARLY TRIGGER ACTIVE</span>'
+    : tp.hasPattern
+    ? (tp.zoneStatus === 'IN_ENTRY_ZONE' ? '<span class="badge b-green">PATTERN + IN ENTRY ZONE</span>'
+      : tp.zoneStatus === 'EXTENDED_NO_CHASE' ? '<span class="badge b-red">EXTENDED — DO NOT CHASE</span>'
+      : '<span class="badge b-amber">PATTERN WAIT PULLBACK</span>')
+    : '<span class="badge b-red">NO PATTERN — DO NOT ENTER</span>'
+
+  const trigChip = armed?.triggerPrice ? `<span style="color:#fb923c"><b>⚡ Trigger:</b> ${fmtPx(armed.triggerPrice, cur)}</span>` : ''
+  const optVal = armed?.optionHint || tp.optionHint
+  const optChip = optVal ? `<span class="badge b-blue">OPT: ${optVal}</span>` : ''
+  const titleTxt = armed?.label || tp.patternLabel
+  const descTxt = armed?.triggerReason ? `${armed.triggerReason} (15m setup + 5m/live early trigger)` : tp.patternDesc
+
+  el.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        ${zoneBadge}
+        <b>${titleTxt}</b>
+        <span class="muted">(${tp.direction.toUpperCase()} bias)</span>
+        ${optChip}
+      </div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;font-variant-numeric:tabular-nums">
+        ${trigChip}
+        <span style="color:#22d3ee"><b>Entry Zone:</b> ${fmtPx(tp.entryZoneLow, cur)} – ${fmtPx(tp.entryZoneHigh, cur)}</span>
+        <span class="neg"><b>SL:</b> ${fmtPx(tp.stopLoss, cur)} (-${fmtNum(tp.slPct, 2)}%)</span>
+        <span class="warn"><b>T1 (BE):</b> ${fmtPx(tp.target1, cur)}</span>
+        <span class="pos"><b>T2 (TP):</b> ${fmtPx(tp.target2, cur)} (+${fmtNum(tp.tpPct, 2)}% · ${tp.rewardToFee}x fee)</span>
+      </div>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:5px;flex-wrap:wrap" class="small muted">
+      <span>${descTxt}</span>
+      <span style="display:flex;gap:10px;flex-wrap:wrap">
+        <span><span style="color:#fb923c">━━</span> ⚡ Trigger</span>
+        <span><span style="color:#22d3ee">█</span> Entry Zone</span>
+        <span><span style="color:#ef4444">█</span> Risk Box (SL)</span>
+        <span><span style="color:#22c55e">██</span> Reward Box (TP)</span>
+        <span><span style="color:#4ade80">░</span> Demand</span>
+        <span><span style="color:#f87171">░</span> Supply</span>
+      </span>
+    </div>`
+}
+
+function renderOptionPlanBanner(barsRes) {
+  const el = document.getElementById('optionPlanBanner')
+  if (!el) return
+  const op = barsRes?.optionPlan
+  if (!op) {
+    el.style.display = 'none'
+    return
+  }
+  el.style.display = 'block'
+  const strikesHtml = (op.strikes || []).map((st) => `
+    <div style="background:#0c1424;border:1px solid ${st.strikeName===op.recommendedStrike?'#3b82f6':'#1e293b'};border-radius:6px;padding:6px 8px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <b>${st.strikeName}</b>
+        <span class="badge ${st.canAffordLot?'b-green':'b-amber'}">${st.canAffordLot ? `${st.maxLots} lot${st.maxLots>1?'s':''}` : `Need +${fmtINR(st.shortfallInr, 0)}`}</span>
+      </div>
+      <div class="small muted" style="margin-top:3px">Prem <b>${fmtINR(st.estPremium)}</b> × ${st.lotSize} = <b>${fmtINR(st.lotCost, 0)}</b>/lot</div>
+      <div class="small muted">Used ${fmtINR(st.utilizedInr, 0)} · Free after <b class="${st.remainingAfterInr>0?'':'warn'}">${fmtINR(st.remainingAfterInr, 0)}</b></div>
+    </div>`).join('')
+
+  const levelsHtml = (op.levels || []).map((lv) => `
+    <div style="background:#0c1424;border:1px solid #1e293b;border-radius:6px;padding:5px;text-align:center">
+      <div class="small muted">${lv.name}</div>
+      <div class="small mono">${fmtPx(lv.spotPrice, 'INR')}</div>
+      <div style="font-weight:700;margin-top:2px">Prem ${fmtINR(lv.estPremium, 1)}</div>
+      <div class="small ${pnlCls(lv.pnlInr)}">${fmtSignedINR(lv.pnlInr)} (${lv.pnlPct >= 0 ? '+' : ''}${fmtNum(lv.pnlPct, 1)}%)</div>
+      <div class="small muted">Wallet <b>${fmtINR(lv.walletAtLevel, 0)}</b></div>
+    </div>`).join('')
+
+  el.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:7px">
+      <div>
+        <span class="badge b-blue">${op.symbol} OPTION WALLET SIMULATOR (Lot ${op.lotSize})</span>
+        <b style="margin-left:6px">${op.recommendedStrike}</b>
+        <span class="small muted"> · Est. Entry Prem <b>${fmtINR(op.estEntryPremium, 0)}</b></span>
+      </div>
+      <div class="small" style="display:flex;gap:12px;flex-wrap:wrap;font-variant-numeric:tabular-nums">
+        <span>Wallet: <b>${fmtINR(op.walletEquity, 0)}</b></span>
+        <span>All Positions Used: <b class="warn">${fmtINR(op.utilizedCapital, 0)} (${fmtNum(op.utilizationPct, 1)}%)</b></span>
+        <span>Free Cash Available: <b class="${op.freeCashBeforeTrade>0?'pos':'neg'}">${fmtINR(op.freeCashBeforeTrade, 0)}</b></span>
+        <span>Option Cost: <b>${fmtINR(op.capitalUsed, 0)}</b> · After: <b>${fmtINR(op.remainingCash, 0)}</b></span>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(${Math.max(1, (op.strikes||[]).length)},minmax(0,1fr));gap:8px;margin-bottom:7px">${strikesHtml}</div>
+    <div style="display:grid;grid-template-columns:repeat(${Math.max(1, (op.levels||[]).length)},minmax(0,1fr));gap:6px">${levelsHtml}</div>`
+}
+
+function updateCharts(barsRes, ledger) {
+  const rows = barsRes?.bars || []
+  const ctx = ensureChart(barsRes.symbol, state.tf)
+  if (!ctx || !rows.length) return
+
+  state.lastBarMap.clear()
+  for (const r of rows) state.lastBarMap.set(sec(r.t), r)
+  renderPatternBanner(barsRes)
+  renderOptionPlanBanner(barsRes)
+  renderHud(rows[rows.length - 1], barsRes)
+
+  const scale = ctx.main.timeScale()
+  const prevRange = ctx.initialized ? scale.getVisibleLogicalRange() : null
+  const atRight = !prevRange || prevRange.to >= ctx.barTimes.length - 4
+
+  const bars = rows.map((r) => ({ time: sec(r.t), open: Number(r.open), high: Number(r.high), low: Number(r.low), close: Number(r.close) }))
+  ctx.barTimes = bars.map((b) => b.time)
+  ctx.candle.setData(bars)
+  ctx.ema20.setData(state.overlays.ema ? toLine(rows, 'ema20') : [])
+  ctx.ema50.setData(state.overlays.ema ? toLine(rows, 'ema50') : [])
+  ctx.supertrendLine.setData(state.overlays.supertrend
+    ? rows.map((r) => ({
+        time: sec(r.t),
+        value: Number(r.supertrend),
+        color: r.supertrendDir === 1 ? '#26a69a' : '#ef4444'
+      })).filter((d) => Number.isFinite(d.value))
+    : [])
+  ctx.volume.setData(rows.filter((r) => Number(r.volume) > 0).map((r) => ({
+    time: sec(r.t), value: Number(r.volume),
+    color: Number(r.close) >= Number(r.open) ? 'rgba(38,166,154,0.35)' : 'rgba(239,68,68,0.35)'
+  })))
+  applySingleChartMargins(ctx)
+  ctx.rsiSeries.setData(state.overlays.rsi ? toLine(rows, 'rsi') : [])
+  ctx.adxSeries.setData(state.overlays.adx ? toLine(rows, 'adx') : [])
+
+  // Markers: Entries/Exits + Chart Pattern Signals
+  const snap = (ts) => {
+    let best = ctx.barTimes[0]
+    for (const t of ctx.barTimes) { if (t <= ts) best = t; else break }
+    return best
+  }
+  const markers = []
+  if (state.overlays.patterns && Array.isArray(barsRes.chartPatterns)) {
+    for (const p of barsRes.chartPatterns) {
+      if (!ctx.barTimes.length) continue
+      const isLong = p.direction !== 'short'
+      markers.push({
+        time: snap(sec(p.t)),
+        position: isLong ? 'belowBar' : 'aboveBar',
+        color: isLong ? '#22d3ee' : '#fb7185',
+        shape: 'circle',
+        text: p.shortTag || 'PAT',
+        size: 1
+      })
+    }
+  }
+  for (const r of ledger || []) {
+    if (r.symbol !== barsRes.symbol || !ctx.barTimes.length) continue
+    const isLong = r.direction !== 'short'
+    if (r.entryAt) {
+      markers.push({
+        time: snap(sec(r.entryAt)), position: isLong ? 'belowBar' : 'aboveBar',
+        color: isLong ? '#22c55e' : '#ef4444', shape: isLong ? 'arrowUp' : 'arrowDown',
+        text: `${isLong ? 'LONG' : 'SHORT'} ${fmtNum(r.qty)}`, size: 2
+      })
+    }
+    if (r.exitAt && r.status === 'closed') {
+      markers.push({
+        time: snap(sec(r.exitAt)), position: isLong ? 'aboveBar' : 'belowBar',
+        color: Number(r.netPnl) >= 0 ? '#22c55e' : '#ef4444', shape: isLong ? 'arrowDown' : 'arrowUp',
+        text: `EXIT ${fmtSignedINR(r.netPnl)}`, size: 2
+      })
+    }
+  }
+  markers.sort((a, b) => a.time - b.time)
+  ctx.candle.setMarkers(markers)
+
+  // Price Lines
+  for (const l of ctx.priceLines) { try { ctx.candle.removePriceLine(l) } catch {} }
+  ctx.priceLines = []
+  const addL = (p, color, title, style = 2, width = 1) => {
+    if (Number.isFinite(Number(p))) ctx.priceLines.push(ctx.candle.createPriceLine({ price: Number(p), color, lineWidth: width, lineStyle: style, axisLabelVisible: true, title }))
+  }
+  if (state.overlays.pivots && barsRes.keyLevels) {
+    const kl = barsRes.keyLevels
+    addL(kl.pdh, 'rgba(192,132,252,0.55)', 'PDH', 3)
+    addL(kl.pdl, 'rgba(192,132,252,0.55)', 'PDL', 3)
+    addL(kl.pp, 'rgba(148,163,184,0.40)', 'PP', 3)
+    addL(kl.r1, 'rgba(251,191,36,0.35)', 'R1', 3)
+    addL(kl.s1, 'rgba(56,189,248,0.35)', 'S1', 3)
+  }
+  if (state.overlays.zones && barsRes.tradePlan) {
+    const tp = barsRes.tradePlan
+    if (barsRes.armedSetup?.triggerPrice) addL(barsRes.armedSetup.triggerPrice, '#fb923c', '⚡ TRIGGER', 0, 2)
+    addL(tp.entryZoneHigh, '#22d3ee', 'ENTRY ZONE HI', 0, 1)
+    addL(tp.entryZoneLow, '#06b6d4', 'ENTRY ZONE LO', 0, 1)
+    if (!barsRes.position) {
+      addL(tp.stopLoss, 'rgba(239,68,68,0.75)', 'PLAN SL', 2, 1)
+      addL(tp.target1, 'rgba(245,158,11,0.8)', 'T1 (BE)', 3, 1)
+      addL(tp.target2, 'rgba(34,197,94,0.8)', 'T2 TARGET', 0, 1)
+    }
+  }
+  if (barsRes.position) {
+    addL(barsRes.position.entryPrice, '#3b82f6', 'ACTIVE ENTRY', 0, 2)
+    addL(barsRes.position.stopLoss, '#ef4444', 'ACTIVE SL', 2, 2)
+    addL(barsRes.position.takeProfit, '#22c55e', 'ACTIVE TP', 0, 2)
+  }
+
+  // Zone Boxes
+  if (ctx.zonePrimitive) {
+    const boxes = []
+    const cur = barsRes.currency || 'INR'
+    const anchorSec = ctx.barTimes[Math.max(0, ctx.barTimes.length - 18)] || ctx.barTimes[0]
+
+    if (state.overlays.sdzones && Array.isArray(barsRes.supplyDemandZones)) {
+      for (const z of barsRes.supplyDemandZones) {
+        const isDem = z.type === 'DEMAND'
+        boxes.push({
+          fromSec: sec(z.startTime), low: z.low, high: z.high,
+          fill: isDem ? 'rgba(34,197,94,0.11)' : 'rgba(239,68,68,0.11)',
+          border: isDem ? 'rgba(34,197,94,0.42)' : 'rgba(239,68,68,0.42)',
+          dashed: true, align: 'left',
+          label: `${z.type} ZONE (${fmtPx(z.low, cur)}–${fmtPx(z.high, cur)})`,
+          labelColor: isDem ? '#4ade80' : '#f87171',
+          pillBg: 'rgba(11,15,22,0.82)'
+        })
+      }
+    }
+
+    if (state.overlays.zones && (barsRes.tradePlan || barsRes.position)) {
+      const pos = barsRes.position
+      const tp = barsRes.tradePlan
+      const armed = barsRes.armedSetup
+      const isLong = pos ? pos.status === 'long' : (tp?.direction !== 'short')
+      const sl = pos ? pos.stopLoss : tp?.stopLoss
+      const t2 = pos ? pos.takeProfit : tp?.target2
+      const ezLo = armed?.armed ? armed.entryZoneLow : tp?.entryZoneLow
+      const ezHi = armed?.armed ? armed.entryZoneHigh : tp?.entryZoneHigh
+      const entryRef = pos ? pos.entryPrice : (isLong ? ezHi : ezLo)
+
+      if (Number.isFinite(Number(entryRef)) && Number.isFinite(Number(sl))) {
+        const slPct = Math.abs(entryRef - sl) / entryRef * 100
+        boxes.push({
+          fromSec: anchorSec,
+          low: Math.min(entryRef, sl), high: Math.max(entryRef, sl),
+          fill: 'rgba(239,68,68,0.14)', border: 'rgba(239,68,68,0.50)',
+          labelPos: isLong ? 'bottom' : 'top',
+          label: `RISK BOX · SL ${fmtPx(sl, cur)} (-${fmtNum(slPct, 2)}%)`,
+          labelColor: '#fca5a5', pillBg: 'rgba(69,10,10,0.8)'
+        })
+      }
+      if (Number.isFinite(Number(entryRef)) && Number.isFinite(Number(t2))) {
+        const tpPct = Math.abs(t2 - entryRef) / entryRef * 100
+        boxes.push({
+          fromSec: anchorSec,
+          low: Math.min(entryRef, t2), high: Math.max(entryRef, t2),
+          fill: 'rgba(34,197,94,0.13)', border: 'rgba(34,197,94,0.50)',
+          labelPos: isLong ? 'top' : 'bottom',
+          label: `REWARD BOX · ${fmtPx(t2, cur)} (+${fmtNum(tpPct, 2)}%)`,
+          labelColor: '#86efac', pillBg: 'rgba(5,46,22,0.85)'
+        })
+      }
+      if (!pos && Number.isFinite(Number(ezLo)) && Number.isFinite(Number(ezHi))) {
+        const isArmed = Boolean(armed?.armed)
+        const tag = isArmed ? '🔔 ARMED ENTRY ZONE' : (tp?.zoneStatus === 'IN_ENTRY_ZONE' ? '⚡ IN ENTRY ZONE' : `${isLong ? 'BUY' : 'SHORT'} ENTRY ZONE`)
+        boxes.push({
+          fromSec: anchorSec, low: ezLo, high: ezHi,
+          fill: isArmed ? 'rgba(251,146,60,0.24)' : 'rgba(34,211,238,0.22)',
+          border: isArmed ? '#fb923c' : '#22d3ee',
+          lineWidth: 1.5,
+          label: `${tag} (${fmtPx(ezLo, cur)}–${fmtPx(ezHi, cur)})`,
+          labelColor: isArmed ? '#fed7aa' : '#67e8f9',
+          pillBg: isArmed ? 'rgba(67,20,7,0.9)' : 'rgba(8,51,68,0.9)'
+        })
+      }
+    }
+    ctx.zonePrimitive.setBoxes(boxes)
+  }
+
+  if (!ctx.initialized) {
+    ctx.initialized = true
+    const from = Math.max(0, bars.length - 95)
+    try { scale.setVisibleLogicalRange({ from, to: bars.length + 3 }) } catch {}
+  } else if (atRight) {
+    scale.scrollToRealTime()
+  }
+}
+
+function renderEquityCurve(portfolio) {
+  if (state.view !== 'equity' || typeof LightweightCharts === 'undefined' || !portfolio) return
+  const cb = portfolio.chargeBreakdown || {}
+  document.getElementById('walletSummaryStrip').innerHTML = `
+    <div class="btBox"><div class="small muted">Starting Wallet</div><b>${fmtINR(portfolio.startingEquity, 0)}</b></div>
+    <div class="btBox"><div class="small muted">Realised Gross</div><b class="${pnlCls(portfolio.realizedGrossPnl)}">${fmtSignedINR(portfolio.realizedGrossPnl)}</b></div>
+    <div class="btBox"><div class="small muted">Exchange / SEBI</div><b class="neg">−${fmtINR(cb.sebiTurnoverTax || 0)}</b></div>
+    <div class="btBox"><div class="small muted">STT + GST (18%)</div><b class="neg">−${fmtINR((cb.stt || 0) + (cb.gst || 0))}</b></div>
+    <div class="btBox"><div class="small muted">Open Est. Exit Fee</div><b class="warn">−${fmtINR(portfolio.estOpenCharges || 0)}</b></div>
+    <div class="btBox"><div class="small muted">Net Live Wallet</div><b class="${pnlCls((portfolio.netLiveEquity || 0) - portfolio.startingEquity)}">${fmtINR(portfolio.netLiveEquity ?? portfolio.equity)}</b></div>`
+
+  const host = document.getElementById('equityChartHost')
+  if (!state.eqChartCtx) {
+    host.innerHTML = '<div class="paneTag">WALLET EQUITY: NET AFTER FEES (TEAL) vs GROSS BEFORE FEES (AMBER)</div>'
+    const chart = LightweightCharts.createChart(host, chartOpts(360))
+    const grossSeries = chart.addLineSeries({ color: '#f59e0b', lineWidth: 1.5, lineStyle: 2, title: 'Gross' })
+    const netSeries = chart.addAreaSeries({ lineColor: '#2dd4bf', topColor: 'rgba(45,212,191,0.30)', bottomColor: 'rgba(45,212,191,0.02)', lineWidth: 2.2, title: 'Net Wallet' })
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect?.width
+      if (w) try { chart.applyOptions({ width: w - 8 }) } catch {}
+    })
+    ro.observe(host)
+    state.eqChartCtx = { chart, netSeries, grossSeries, ro }
+  }
+
+  const netData = []
+  const grossData = []
+  const markers = []
+  let lastT = 0
+  for (const pt of portfolio.equityCurve || []) {
+    const rawT = Math.floor(sec(pt.t))
+    const t = rawT > lastT ? rawT : lastT + 1
+    lastT = t
+    netData.push({ time: t, value: Number(pt.equity) })
+    grossData.push({ time: t, value: Number(pt.grossEquity ?? pt.equity) })
+    if (pt.symbol) {
+      markers.push({
+        time: t,
+        position: (pt.netPnl || 0) >= 0 ? 'aboveBar' : 'belowBar',
+        color: (pt.netPnl || 0) >= 0 ? '#22c55e' : '#ef4444',
+        shape: (pt.netPnl || 0) >= 0 ? 'arrowUp' : 'arrowDown',
+        text: `${pt.symbol} ${fmtSignedINR(pt.netPnl)}`
+      })
+    }
+  }
+  if (netData.length) {
+    state.eqChartCtx.grossSeries.setData(grossData)
+    state.eqChartCtx.netSeries.setData(netData)
+    state.eqChartCtx.netSeries.setMarkers(markers)
+    state.eqChartCtx.chart.timeScale().fitContent()
+  }
+}
+
+// ==================== DRAWER ====================
+function updateAlertsBadge() {
+  const badge = document.getElementById('alertBadge')
+  const cnt = (state.alerts || []).length
+  if (badge) {
+    badge.textContent = cnt
+    badge.style.display = cnt > 0 ? 'inline-flex' : 'none'
+  }
+}
+
+function renderDrawer() {
+  if (state.tab === 'journal' && state.editingJournalId) return
+  if (state.tab === 'alerts' && document.activeElement?.closest('#tgConfigCard')) return
+  const body = document.getElementById('drawerBody')
+  document.getElementById('runBtBtn').style.display = state.tab === 'backtest' ? 'inline-block' : 'none'
+  const p = state.portfolio
+
+  if (state.tab === 'positions') {
+    const rows = (p?.positions || []).map((pos) => `
+      <tr>
+        <td><b>${pos.symbol}</b> <span class="small muted">${pos.currency}</span></td>
+        <td><span class="badge ${pos.status==='long'?'b-green':'b-red'}">${pos.status.toUpperCase()}</span></td>
+        <td><span class="badge b-blue">${pos.trailStage || 'initial'}</span></td>
+        <td class="num">${fmtNum(pos.qty)}</td>
+        <td class="num">${fmtINR(pos.capitalUsed || 0, 0)}</td>
+        <td class="num">${fmtPx(pos.entryPrice, pos.currency)}</td>
+        <td class="num">${fmtPx(pos.lastClose, pos.currency)}</td>
+        <td class="num neg">${fmtPx(pos.stopLoss, pos.currency)}</td>
+        <td class="num pos">${fmtPx(pos.takeProfit, pos.currency)}</td>
+        <td class="num">${fmtINR(pos.riskAmount)}</td>
+        <td class="num ${pnlCls(pos.mtm)}">${fmtSignedINR(pos.mtm)}</td>
+        <td class="num neg">−${fmtINR(pos.estCharges || 0)}</td>
+        <td class="num ${pnlCls(pos.netMtm)}"><b>${fmtSignedINR(pos.netMtm)}</b></td>
+        <td class="num ${pnlCls(pos.currentR)}">${pos.currentR !== null ? fmtNum(pos.currentR, 2) + 'R' : '—'}</td>
+        <td class="num"><button class="btn danger" onclick="closePos('${pos.symbol}')">Close</button></td>
+      </tr>`).join('') || '<tr><td colspan="15" class="muted" style="text-align:center;padding:18px">No open positions</td></tr>'
+    body.innerHTML = `<div class="tableWrap"><table>
+      <thead><tr><th>Symbol</th><th>Side</th><th>Trail</th><th class="num">Qty</th><th class="num">Margin Used</th><th class="num">Entry</th><th class="num">Last</th><th class="num">SL</th><th class="num">TP</th><th class="num">Risk (₹)</th><th class="num">Gross MTM</th><th class="num">Est Fees</th><th class="num">Net MTM</th><th class="num">R</th><th class="num">Action</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`
+
+  } else if (state.tab === 'alerts') {
+    const tg = state.tgStatus?.telegram || {}
+    const nf = state.tgStatus?.notifications || {}
+    const tgBadge = tg.enabled && tg.hasChatId
+      ? `<span class="badge b-green">CONNECTED · ${tg.botUsername ? '@' + tg.botUsername : 'Bot'} · Chat ${tg.chatIdMasked || ''}</span>`
+      : tg.enabled
+      ? `<span class="badge b-amber">BOT ACTIVE (${tg.botUsername ? '@' + tg.botUsername : 'checking'}) — OPEN TELEGRAM &amp; SEND /start</span>`
+      : '<span class="badge b-muted">NOT CONFIGURED</span>'
+
+    const setupCard = `
+      <div id="tgConfigCard" class="btBox" style="margin-bottom:10px;border-color:#263449">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+          <div>
+            <b>✈️ Telegram Bot &amp; Notification Settings</b>
+            <div class="small muted">1) Create bot via <b>@BotFather</b> (<code>/newbot</code>) &nbsp;→&nbsp; 2) Paste Token below &amp; click <b>Save &amp; Connect</b> &nbsp;→&nbsp; 3) Open your bot &amp; send <code>/start</code> (auto-links Chat ID)</div>
+          </div>
+          ${tgBadge}
+        </div>
+        <div style="display:grid;grid-template-columns:1.4fr 0.9fr 1.2fr;gap:8px;margin-bottom:8px">
+          <input id="tgTokenInput" type="password" placeholder="${tg.hasToken ? 'Token saved (' + tg.tokenSource + ') — paste new to replace' : 'Telegram Bot Token (123456:ABC...)'}" style="background:var(--bg);color:var(--text);border:1px solid var(--border2);padding:6px 8px;border-radius:6px;font-size:11.5px">
+          <input id="tgChatInput" value="${tg.chatId || ''}" placeholder="Chat ID (auto-fills on /start)" style="background:var(--bg);color:var(--text);border:1px solid var(--border2);padding:6px 8px;border-radius:6px;font-size:11.5px">
+          <input id="tgWebhookInput" value="${nf.webhookUrl || ''}" placeholder="Optional Discord/Slack Webhook URL" style="background:var(--bg);color:var(--text);border:1px solid var(--border2);padding:6px 8px;border-radius:6px;font-size:11.5px">
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div style="display:flex;gap:12px;flex-wrap:wrap" class="small">
+            <label><input type="checkbox" id="nfPre" ${nf.preAlerts !== false ? 'checked' : ''}> 🔔 Pre-Entry (ARMED)</label>
+            <label><input type="checkbox" id="nfEntry" ${nf.entryAlerts !== false ? 'checked' : ''}> ⚡ Entry Executed</label>
+            <label><input type="checkbox" id="nfTrail" ${nf.trailAlerts !== false ? 'checked' : ''}> 🛡️ Trail / BE</label>
+            <label><input type="checkbox" id="nfExit" ${nf.exitAlerts !== false ? 'checked' : ''}> ✅/❌ Exit Summary</label>
+            <label><input type="checkbox" id="nfTgOn" ${nf.telegramEnabled !== false ? 'checked' : ''}> ✈️ Send to Telegram</label>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button class="btn primary" onclick="saveTelegramConfig()">Save &amp; Connect</button>
+            <button class="btn" onclick="sendTestAlert()">Send Test Alert</button>
+          </div>
+        </div>
+        ${tg.lastError ? `<div class="small neg" style="margin-top:6px">Telegram error: ${tg.lastError}</div>` : ''}
+        ${state.tgMsg ? `<div class="small" style="margin-top:6px;color:#5eead4">${state.tgMsg}</div>` : ''}
+      </div>`
+
+    const rows = (state.alerts || []).map((a) => {
+      const bCls = (a.kind === 'ENTRY' || a.kind === 'NEAR_TP' || a.kind === 'MILESTONE') ? 'b-green'
+        : (a.kind === 'PRE_ENTRY' || a.kind === 'SL_WARN' || a.kind === 'FUNDING_NEEDED') ? 'b-amber'
+        : (a.kind === 'EXIT' || a.kind === 'TRAILING_STOP') ? 'b-red'
+        : a.kind === 'TRAIL' ? 'b-blue'
+        : 'b-muted'
+      return `
+        <div class="btBox" style="margin-bottom:7px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="badge ${bCls}">${a.kind}</span>
+              <b>${a.headline || a.symbol}</b>
+              <span class="small muted mono">${fmtT(a.createdAt)}</span>
+            </div>
+            <div class="small muted" style="margin-top:3px">${a.summary || ''}</div>
+            ${a.aiThesis ? `<div class="small" style="color:#5eead4;margin-top:2px">AI (${a.aiVerdict}): ${a.aiThesis}</div>` : ''}
+          </div>
+          <button class="btn" onclick="selectSymbol('${a.symbol}')">Chart</button>
+        </div>`
+    }).join('') || '<div class="muted" style="text-align:center;padding:18px">No real-time alerts yet. You will be notified immediately when any setup becomes ARMED or triggers!</div>'
+    body.innerHTML = `${setupCard}<div style="max-height:290px;overflow:auto">${rows}</div>`
+
+  } else if (state.tab === 'timeline') {
+    const cb = p?.chargeBreakdown || {}
+    const tl = p?.walletTimeline || []
+    const summaryBar = `
+      <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-bottom:10px">
+        <div class="btBox"><div class="small muted">Starting Capital</div><b>${fmtINR(p?.startingEquity, 0)}</b></div>
+        <div class="btBox"><div class="small muted">Realised Gross</div><b class="${pnlCls(p?.realizedGrossPnl)}">${fmtSignedINR(p?.realizedGrossPnl)}</b></div>
+        <div class="btBox"><div class="small muted">SEBI + STT + GST</div><b class="neg">−${fmtINR(p?.chargesPaid || 0)}</b><div class="small muted">SEBI ${fmtINR(cb.sebiTurnoverTax||0)} · STT ${fmtINR(cb.stt||0)} · GST ${fmtINR(cb.gst||0)}</div></div>
+        <div class="btBox"><div class="small muted">Realised Net</div><b class="${pnlCls(p?.realizedNetPnl)}">${fmtSignedINR(p?.realizedNetPnl)}</b></div>
+        <div class="btBox"><div class="small muted">Open Net MTM</div><b class="${pnlCls(p?.netUnrealizedPnl)}">${fmtSignedINR(p?.netUnrealizedPnl)}</b><div class="small muted">after ~${fmtINR(p?.estOpenCharges||0)} fee</div></div>
+        <div class="btBox"><div class="small muted">Wallet Balance</div><b class="${pnlCls((p?.netLiveEquity||0)-(p?.startingEquity||20000))}">${fmtINR(p?.netLiveEquity ?? p?.equity)}</b><div class="small muted">Used ${fmtINR(p?.utilizedCapital||0,0)} · Free ${fmtINR(p?.remainingCash??p?.equity,0)}</div></div>
+      </div>`
+
+    const itemsHtml = tl.map((ev) => {
+      const isExit = ev.kind === 'EXIT'
+      const isEntry = ev.kind === 'ENTRY'
+      const dotColor = isExit ? ((ev.netPnl || 0) >= 0 ? '#22c55e' : '#ef4444') : isEntry ? '#3b82f6' : '#94a3b8'
+      const badgeCls = isExit ? ((ev.netPnl || 0) >= 0 ? 'b-green' : 'b-red') : isEntry ? 'b-blue' : 'b-muted'
+      return `
+        <div style="display:flex;gap:12px;padding:9px 12px;border-left:3px solid ${dotColor};background:#0c1017;border-radius:0 8px 8px 0;margin-bottom:7px;justify-content:space-between;align-items:center;flex-wrap:wrap">
+          <div style="min-width:260px">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="badge ${badgeCls}">${ev.kind}</span>
+              <b>${ev.title}</b>
+              <span class="small muted mono">${fmtT(ev.t)}</span>
+            </div>
+            <div class="small muted" style="margin-top:4px">
+              ${isEntry ? `Qty <b>${fmtNum(ev.qty)}</b> @ <b>${fmtPx(ev.price)}</b> · Used Margin <b>${fmtINR(ev.capitalUsed || 0)}</b> · Notional <b>${fmtINR(ev.notionalInr)}</b> · Risk <b>${fmtINR(ev.riskAmount)}</b>` : ''}
+              ${isExit ? `Qty <b>${fmtNum(ev.qty)}</b> · ${fmtPx(ev.entryPrice)} → ${fmtPx(ev.exitPrice)} · Gross <b class="${pnlCls(ev.grossPnl)}">${fmtSignedINR(ev.grossPnl)}</b> − Fees <b class="neg">${fmtINR(ev.charges)}</b>` : ''}
+              ${ev.kind === 'START' ? 'Initial simulated trading capital allocated' : ''}
+            </div>
+          </div>
+          <div style="text-align:right;font-variant-numeric:tabular-nums">
+            ${isExit ? `<div class="${pnlCls(ev.netPnl)}" style="font-size:14px;font-weight:700">${fmtSignedINR(ev.netPnl)} <span class="small">(${ev.pnlPct >= 0 ? '+' : ''}${fmtNum(ev.pnlPct)}%)</span></div>` : ''}
+            <div class="small muted">${ev.remainingAfter !== undefined ? `Free After: <b style="color:var(--text)">${fmtINR(ev.remainingAfter)}</b>` : `Wallet: <b style="color:var(--text)">${fmtINR(ev.balanceAfter)}</b>`}</div>
+          </div>
+        </div>`
+    }).join('') || '<div class="muted" style="text-align:center;padding:18px">No wallet events yet</div>'
+
+    body.innerHTML = `${summaryBar}<div style="max-height:360px;overflow:auto">${itemsHtml}</div>`
+
+  } else if (state.tab === 'journal') {
+    const j = state.journal || { entries: [], analytics: null }
+    const a = j.analytics || {}
+    const entries = (j.entries || []).slice().reverse()
+    const statsHtml = `
+      <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-bottom:10px">
+        <div class="btBox"><div class="small muted">Journaled Trades</div><b>${a.totalEntries || 0}</b> <span class="small muted">(${a.closedCount || 0} closed)</span></div>
+        <div class="btBox"><div class="small muted">Avg Realized R</div><b class="${pnlCls(a.avgR)}">${a.avgR !== null && a.avgR !== undefined ? a.avgR + 'R' : '—'}</b></div>
+        <div class="btBox"><div class="small muted">Avg MFE / MAE</div><b>+${a.avgMfeR ?? '—'}R / -${a.avgMaeR ?? '—'}R</b></div>
+        <div class="btBox"><div class="small muted">Avg Hold</div><b>${a.avgDurationMin !== null && a.avgDurationMin !== undefined ? a.avgDurationMin + 'm' : '—'}</b></div>
+        <div class="btBox"><div class="small muted">Best Trade</div><b class="pos">${a.bestTrade ? `${a.bestTrade.symbol} ${fmtSignedINR(a.bestTrade.netPnl)}` : '—'}</b></div>
+        <div class="btBox"><div class="small muted">By Side</div><span class="small">${(a.byDirection || []).map((d) => `${d.key}: ${d.winRate}% (${d.trades})`).join(' · ') || '—'}</span></div>
+      </div>`
+
+    const cardsHtml = entries.map((e) => {
+      const open = e.status !== 'closed'
+      const isEdit = state.editingJournalId === e.id
+      const tagsHtml = (e.tags || []).map((t) => `<span class="badge b-blue">${t}</span>`).join(' ')
+      const stars = e.rating ? '★'.repeat(e.rating) + '☆'.repeat(5 - e.rating) : 'Unrated'
+      return `
+        <div class="btBox" style="margin-bottom:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <b>${e.symbol}</b>
+              <span class="badge ${e.direction==='long'?'b-green':'b-red'}">${String(e.direction||'').toUpperCase()}</span>
+              <span class="badge ${open?'b-blue':'b-muted'}">${open?'OPEN':'CLOSED'}</span>
+              ${tagsHtml}
+              <span class="small warn">${stars}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px">
+              <span class="small muted">${fmtT(e.entryAt)}</span>
+              ${!open ? `<b class="${pnlCls(e.netPnl)}">${fmtSignedINR(e.netPnl)} (${e.rMultipleRealized ?? 0}R)</b>` : '<span class="small pos">Running</span>'}
+              <button class="btn" onclick="toggleJournalEdit('${e.id}')">${isEdit ? 'Cancel' : 'Edit Notes'}</button>
+            </div>
+          </div>
+          <div class="small" style="margin-top:6px;color:#cbd5e1"><b>Thesis:</b> ${e.entryThesis || '—'}</div>
+          <div class="small muted" style="margin-top:4px;display:flex;gap:14px;flex-wrap:wrap">
+            <span>Entry: <b>${fmtPx(e.entryPrice, e.currency)}</b></span>
+            ${e.exitPrice ? `<span>Exit: <b>${fmtPx(e.exitPrice, e.currency)}</b> (${e.exitReason || ''})</span>` : ''}
+            <span>Score: <b>${e.score ?? '—'}/100</b></span>
+            <span>ADX: <b>${fmtNum(e.adx, 1)}</b> · RSI: <b>${fmtNum(e.rsi, 1)}</b></span>
+            <span>MFE/MAE: <b>+${fmtNum(e.maxFavorableR, 2)}R / -${fmtNum(e.maxAdverseR, 2)}R</b></span>
+            ${e.durationMin !== null && e.durationMin !== undefined ? `<span>Duration: <b>${e.durationMin}m</b></span>` : ''}
+          </div>
+          ${e.lesson ? `<div class="small" style="margin-top:5px;color:#fcd34d"><b>Lesson:</b> ${e.lesson}</div>` : ''}
+          ${e.mistakeCategory && e.mistakeCategory !== 'NONE' ? `<div class="small" style="margin-top:4px;color:#fca5a5"><b>Mistake (${e.mistakeCategory}):</b> ${e.mistakeLabel || ''} ${e.avoidanceRule ? '→ <i>' + e.avoidanceRule + '</i>' : ''}</div>` : ''}
+          ${e.aiReview ? `<div class="small" style="margin-top:4px;color:#5eead4"><b>Qwen AI Review:</b> ${e.aiReview}</div>` : ''}
+          ${e.notes ? `<div class="small" style="margin-top:4px;color:#93c5fd"><b>Trader Notes:</b> ${e.notes}</div>` : ''}
+          ${isEdit ? `
+            <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:grid;grid-template-columns:1fr 200px 110px auto;gap:8px;align-items:center">
+              <input id="jn_notes_${e.id}" value="${String(e.notes||'').replace(/"/g,'&quot;')}" placeholder="Why did you like/dislike this setup? Emotions, execution..." style="background:var(--bg);color:var(--text);border:1px solid var(--border2);padding:6px 8px;border-radius:6px">
+              <input id="jn_tags_${e.id}" value="${(e.tags||[]).join(', ')}" placeholder="Tags (comma-separated)" style="background:var(--bg);color:var(--text);border:1px solid var(--border2);padding:6px 8px;border-radius:6px">
+              <select id="jn_rating_${e.id}" style="background:var(--bg);color:var(--text);border:1px solid var(--border2);padding:6px 8px;border-radius:6px">
+                <option value="">Rating</option>
+                ${[5,4,3,2,1].map(n => `<option value="${n}" ${e.rating===n?'selected':''}>${n} Star${n>1?'s':''}</option>`).join('')}
+              </select>
+              <button class="btn primary" onclick="saveJournalEdit('${e.id}')">Save</button>
+            </div>` : ''}
+        </div>`
+    }).join('') || '<div class="muted" style="text-align:center;padding:18px">No journal entries yet — every new entry and exit is auto-journaled here.</div>'
+
+    body.innerHTML = `${statsHtml}<div style="max-height:360px;overflow:auto">${cardsHtml}</div>`
+
+  } else if (state.tab === 'playbook') {
+    const pb = state.playbook || { rules: [], shadows: [], calibration: null }
+    const cal = pb.calibration || {}
+    const sh = cal.shadowStats || {}
+    const ps = cal.playbookStats || {}
+    const statsBar = `
+      <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-bottom:10px">
+        <div class="btBox"><div class="small muted">Active Guardrails</div><b>${ps.active || 0}</b> <span class="small muted">(${ps.pinned || 0} pinned · ${ps.caution || 0} half · ${ps.blocked || 0} block)</span></div>
+        <div class="btBox"><div class="small muted">Shadow Vetoes</div><b>${sh.closedCount || 0}</b> <span class="small muted">(${sh.openCount || 0} tracking)</span></div>
+        <div class="btBox"><div class="small muted">Veto Accuracy</div><b class="${(sh.vetoAccuracyPct ?? 0) >= 50 ? 'pos' : 'warn'}">${sh.vetoAccuracyPct !== null && sh.vetoAccuracyPct !== undefined ? sh.vetoAccuracyPct + '%' : '—'}</b></div>
+        <div class="btBox"><div class="small muted">Capital Saved</div><b class="pos">${fmtINR(sh.savedInr || 0)}</b> <span class="small muted">(${sh.savedCount || 0} bad blocked)</span></div>
+        <div class="btBox"><div class="small muted">Missed Winners</div><b class="neg">${fmtINR(sh.missedInr || 0)}</b> <span class="small muted">(${sh.missedCount || 0} missed)</span></div>
+        <div class="btBox"><div class="small muted">Mistake Categories</div><span class="small">${(cal.mistakesByCategory || []).map((m) => `${m.category}: ${m.count}`).join(' · ') || 'None yet'}</span></div>
+      </div>`
+    const trainBar = `
+      <div class="btBox" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <select id="pbSym" style="background:var(--bg);color:var(--text);border:1px solid var(--border2);padding:5px 8px;border-radius:6px">
+            <option value="*">All Symbols (*)</option>
+            ${(state.status?.symbols || []).map((s) => `<option value="${s.id}">${s.id}</option>`).join('')}
+          </select>
+          <select id="pbDir" style="background:var(--bg);color:var(--text);border:1px solid var(--border2);padding:5px 8px;border-radius:6px">
+            <option value="*">Both Sides</option>
+            <option value="long">LONG</option>
+            <option value="short">SHORT</option>
+          </select>
+          <select id="pbEnf" style="background:var(--bg);color:var(--text);border:1px solid var(--border2);padding:5px 8px;border-radius:6px">
+            <option value="WARN_PROMPT">Warn AI Prompt</option>
+            <option value="SOFT_CAUTION">0.5x Size Caution</option>
+            <option value="TEMP_BLOCK">Hard Auto-Block</option>
+          </select>
+          <input id="pbText" placeholder="Teach AI a rule (e.g., Avoid GOLD short right above S1)" style="width:310px;background:var(--bg);color:var(--text);border:1px solid var(--border2);padding:5px 8px;border-radius:6px">
+          <button class="btn primary" onclick="addPlaybookRule()">Add Rule</button>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <button class="btn" onclick="exportAiDataset()">Export JSONL / Modelfile</button>
+          <button class="btn primary" onclick="buildOllamaTrainedModel()">Rebuild &amp; Activate trading-qwen</button>
+        </div>
+      </div>`
+
+    const rulesHtml = (pb.rules || []).slice().reverse().map((r) => {
+      const enfBadge = r.enforcement === 'TEMP_BLOCK' ? 'b-red' : r.enforcement === 'SOFT_CAUTION' ? 'b-amber' : 'b-blue'
+      return `
+        <div class="btBox" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;opacity:${r.active === false ? '0.45' : '1'}">
+          <div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <span class="badge ${enfBadge}">${r.enforcement}</span>
+              <b>${r.symbol} ${String(r.direction || '*').toUpperCase()}</b>
+              <span class="badge b-muted">${r.mistakeCategory || 'RULE'}</span>
+              ${r.pinnedByUser ? '<span class="badge b-green">PINNED</span>' : ''}
+            </div>
+            <div class="small" style="margin-top:4px;color:#e2e8f0">${r.ruleText}</div>
+            <div class="small muted" style="margin-top:2px">Losses: <b>${r.lossesCount || 0}</b> · Wins: <b>${r.winsCount || 0}</b> · Avg R: <b>${r.avgR ?? 0}R</b> · Net: <b>${fmtSignedINR(r.netPnl || 0)}</b> · Shadow Saved: <b class="pos">${r.shadowSavedCount || 0}</b> / Missed: <b class="neg">${r.shadowFalseBlocks || 0}</b></div>
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            <button class="btn" onclick="setRuleEnforcement('${r.id}', 'WARN_PROMPT')">Warn</button>
+            <button class="btn" onclick="setRuleEnforcement('${r.id}', 'SOFT_CAUTION')">0.5x</button>
+            <button class="btn" onclick="setRuleEnforcement('${r.id}', 'TEMP_BLOCK')">Block</button>
+            <button class="btn" onclick="toggleRuleActive('${r.id}', ${r.active === false ? 'true' : 'false'})">${r.active === false ? 'Enable' : 'Mute'}</button>
+            <button class="btn danger" onclick="deleteRule('${r.id}')">Del</button>
+          </div>
+        </div>`
+    }).join('') || '<div class="muted small" style="padding:12px">No learned mistake rules yet — added losses and journal ratings will populate this automatically.</div>'
+
+    const shadowsHtml = (pb.shadows || []).slice(-12).reverse().map((s) => {
+      const oCls = s.outcome === 'LOSS' ? 'b-green' : s.outcome === 'WIN' ? 'b-red' : 'b-blue'
+      const oTxt = s.status === 'OPEN' ? 'TRACKING' : s.outcome === 'LOSS' ? 'SAVED (hit SL)' : s.outcome === 'WIN' ? 'MISSED (hit TP1)' : 'EXPIRED'
+      return `<div class="small" style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--border)">
+        <span><span class="badge ${oCls}">${oTxt}</span> <b>${s.symbol}</b> ${String(s.direction || '').toUpperCase()} @ ${fmtPx(s.entryPrice)} · ${s.blockedBy}</span>
+        <span class="muted mono">${fmtT(s.createdAt)}</span>
+      </div>`
+    }).join('') || '<div class="muted small">No blocked setups shadowed yet.</div>'
+
+    body.innerHTML = `${statsBar}${trainBar}
+      <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:10px;max-height:320px;overflow:auto">
+        <div><div class="small muted" style="margin-bottom:6px"><b>LEARNED PLAYBOOK RULES</b></div>${rulesHtml}</div>
+        <div><div class="small muted" style="margin-bottom:6px"><b>COUNTERFACTUAL SHADOW TRACKER</b></div><div class="btBox">${shadowsHtml}</div></div>
+      </div>`
+
+  } else if (state.tab === 'blotter') {
+    const ledger = (p?.ledger || []).slice().sort((a, b) => (a.entryAt < b.entryAt ? 1 : -1))
+    const rows = ledger.map((t) => {
+      const open = t.status !== 'closed'
+      return `<tr>
+        <td class="small muted">${fmtT(t.entryAt)}</td>
+        <td><b>${t.symbol}</b></td>
+        <td>${String(t.direction || '').toUpperCase()}</td>
+        <td>${open ? '<span class="badge b-blue">OPEN</span>' : '<span class="badge b-muted">CLOSED</span>'}</td>
+        <td class="num">${fmtNum(t.qty)}</td>
+        <td class="num">${fmtPx(t.entryPrice)}</td>
+        <td class="num">${fmtPx(t.exitPrice)}</td>
+        <td class="num">${fmtINR(t.entryValue)}</td>
+        <td class="num">${open ? '—' : fmtINR(t.chargesTotal)}</td>
+        <td class="num ${pnlCls(t.netPnl)}"><b>${open ? 'running' : fmtSignedINR(t.netPnl)}</b></td>
+        <td class="small muted">${t.exitReason || t.notes || ''}</td>
+      </tr>`
+    }).join('') || '<tr><td colspan="11" class="muted" style="text-align:center;padding:18px">Ledger is empty — waiting for first high-conviction setup</td></tr>'
+    body.innerHTML = `<div class="tableWrap"><table>
+      <thead><tr><th>Opened</th><th>Symbol</th><th>Side</th><th>Status</th><th class="num">Qty</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">Value (₹)</th><th class="num">Charges</th><th class="num">Net P&amp;L</th><th>Notes / Reason</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`
+
+  } else if (state.tab === 'signals') {
+    const rows = (state.signals || []).slice(-30).reverse().map((s) => `<tr>
+      <td class="small muted">${fmtT(s.createdAt || s.time)}</td>
+      <td><b class="${s.type==='entry'?'pos':'neg'}">${String(s.type).toUpperCase()}</b></td>
+      <td><b>${s.symbol}</b></td>
+      <td>${String(s.direction || '').toUpperCase()}</td>
+      <td class="num">${fmtPx(s.price, s.currency)}</td>
+      <td class="num">${s.score ? s.score + '/100' : '—'}</td>
+      <td class="num">${fmtNum(s.rsi, 1)}</td>
+      <td class="num">${fmtNum(s.adx, 1)}</td>
+      <td class="small muted">${s.reason || ''}</td>
+    </tr>`).join('') || '<tr><td colspan="9" class="muted" style="text-align:center;padding:18px">No signals recorded yet</td></tr>'
+    body.innerHTML = `<div class="tableWrap"><table>
+      <thead><tr><th>Time</th><th>Type</th><th>Symbol</th><th>Side</th><th class="num">Price</th><th class="num">Score</th><th class="num">RSI</th><th class="num">ADX</th><th>Reason</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`
+
+  } else if (state.tab === 'backtest') {
+    const bt = state.backtest
+    if (!bt) {
+      body.innerHTML = '<div class="muted" style="padding:18px;text-align:center">Click "Run Backtest on Selected" to replay stored 5m history comparing Legacy EMA vs Multi-Factor v2.</div>'
+      return
+    }
+    const renderBtBox = (title, r, cls) => `
+      <div class="btBox">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <b>${title}</b>
+          <span class="badge ${cls}">${r.tradesCount} trades</span>
+        </div>
+        <div class="btStats">
+          <div><div class="small muted">Net P&amp;L</div><b class="${pnlCls(r.netPnl)}">${fmtSignedINR(r.netPnl)}</b></div>
+          <div><div class="small muted">Win Rate</div><b>${r.winRate === null ? '—' : r.winRate + '%'}</b></div>
+          <div><div class="small muted">Profit Factor</div><b>${r.profitFactor ?? '—'}</b></div>
+          <div><div class="small muted">Max DD</div><b class="neg">${r.maxDrawdownPct}%</b></div>
+          <div><div class="small muted">Return</div><b class="${pnlCls(r.returnPct)}">${r.returnPct}%</b></div>
+          <div><div class="small muted">Expectancy</div><b class="${pnlCls(r.expectancy)}">${fmtSignedINR(r.expectancy)}</b></div>
+          <div><div class="small muted">Total Fees</div><b>${fmtINR(r.totalCharges)}</b></div>
+          <div><div class="small muted">Bars Tested</div><b>${r.barsTested}</b></div>
+        </div>
+      </div>`
+    body.innerHTML = `
+      <div class="small muted" style="margin-bottom:8px">Walk-forward replay on <b>${bt.symbol}</b> (${bt.barsTotal} × 5m bars · V2 evaluated on <b>${bt.v2Timeframe || '15m'}</b> · ${fmtT(bt.from)} → ${fmtT(bt.to)}) with charges &amp; FX ${fmtNum(bt.fxRate, 2)}</div>
+      <div class="btGrid">
+        ${renderBtBox('Legacy Simple EMA (5m 20/50 + Close)', bt.legacy, 'b-muted')}
+        ${renderBtBox(`Multi-Factor v2 (${bt.v2Timeframe || '15m'} + HTF + ADX + Trail)`, bt.multifactor, 'b-blue')}
+      </div>`
+
+  } else if (state.tab === 'logs') {
+    const rows = (state.logs || []).slice(-100).reverse().map((l) => {
+      const parts = String(l).split(' | ')
+      const msg = parts.slice(1).join(' | ')
+      const cls = /^ENTRY /.test(msg) ? 'pos' : /^EXIT |ERR/.test(msg) ? 'neg' : /^TRAIL /.test(msg) ? 'warn' : ''
+      return `<tr><td class="small muted mono" style="white-space:nowrap">${fmtTime(parts[0])}</td><td class="small ${cls}">${msg}</td></tr>`
+    }).join('') || '<tr><td colspan="2" class="muted">No logs</td></tr>'
+    body.innerHTML = `<div class="tableWrap"><table><thead><tr><th>Time</th><th>Event</th></tr></thead><tbody>${rows}</tbody></table></div>`
+  }
+}
+
+// ==================== TOAST / CHIME / DESKTOP ====================
+function playChime(kind) {
+  if (!state.alertsEnabled) return
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)()
+    const o = ctx.createOscillator()
+    const g = ctx.createGain()
+    o.connect(g); g.connect(ctx.destination)
+    if (kind === 'ENTRY') { o.frequency.value = 880; g.gain.value = 0.18 }
+    else if (kind === 'EXIT' || kind === 'TRAILING_STOP') { o.frequency.value = 440; g.gain.value = 0.14 }
+    else if (kind === 'MILESTONE' || kind === 'NEAR_TP') { o.frequency.value = 660; g.gain.value = 0.14 }
+    else if (kind === 'SL_WARN') { o.frequency.value = 330; g.gain.value = 0.12 }
+    else { o.frequency.value = 523; g.gain.value = 0.10 }
+    o.start(); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.5); o.stop(ctx.currentTime + 0.5)
+  } catch {}
+}
+
+function showToast(alert) {
+  if (!state.alertsEnabled) return
+  const stack = document.getElementById('toastStack')
+  const kind = (alert.kind || '').toLowerCase()
+  const cls = kind === 'entry' ? 'entry' : kind === 'pre_entry' ? 'pre' : (kind === 'exit' || kind === 'trailing_stop') ? 'exit' : (kind === 'milestone' || kind === 'near_tp') ? 'milestone' : kind === 'sl_warn' ? 'sl_warn' : ''
+  const div = document.createElement('div')
+  div.className = `toastCard ${cls}`
+  div.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><b>${alert.headline || alert.symbol}</b><button class="btn" style="padding:2px 8px;font-size:10px" onclick="this.closest('.toastCard').remove()">✕</button></div><div class="small muted" style="margin-top:4px">${alert.summary || ''}</div>`
+  stack.prepend(div)
+  setTimeout(() => div.remove(), 8000)
+}
+
+function notifyDesktop(alert) {
+  if (!state.alertsEnabled) return
+  try {
+    if (Notification.permission === 'granted') {
+      new Notification(`${alert.kind} · ${alert.symbol}`, { body: alert.summary || alert.headline || '', icon: '/favicon.ico' })
+    } else if (Notification.permission !== 'denied') {
+      Notification.requestPermission()
+    }
+  } catch {}
+}
+
+// ==================== ORCHESTRATION ====================
+async function selectSymbol(sym) {
+  state.symbol = sym
+  disposeCharts()
+  state.backtest = null
+  await refreshAll()
+}
+
+async function runBacktest() {
+  if (!state.symbol) return
+  try {
+    state.backtest = await api(`/api/backtest?symbol=${encodeURIComponent(state.symbol)}`)
+    renderDrawer()
+  } catch (e) { showError('Backtest failed: ' + e.message) }
+}
+
+window.closePos = async (sym) => {
+  try {
+    await api('/api/position/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbol: sym }) })
+    await refreshAll()
+  } catch (e) { showError('Close failed: ' + e.message) }
+}
+
+window.toggleJournalEdit = (id) => {
+  state.editingJournalId = state.editingJournalId === id ? null : id
+  renderDrawer()
+}
+
+window.saveJournalEdit = async (id) => {
+  try {
+    const notes = document.getElementById(`jn_notes_${id}`)?.value || ''
+    const tagsRaw = document.getElementById(`jn_tags_${id}`)?.value || ''
+    const ratingVal = document.getElementById(`jn_rating_${id}`)?.value
+    const tags = tagsRaw.split(',').map((s) => s.trim()).filter(Boolean)
+    await api('/api/journal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, notes, tags, rating: ratingVal ? Number(ratingVal) : null })
+    })
+    state.editingJournalId = null
+    await refreshAll()
+  } catch (e) { showError('Journal save failed: ' + e.message) }
+}
+
+window.addPlaybookRule = async () => {
+  try {
+    const symbol = document.getElementById('pbSym')?.value || '*'
+    const direction = document.getElementById('pbDir')?.value || '*'
+    const enforcement = document.getElementById('pbEnf')?.value || 'SOFT_CAUTION'
+    const ruleText = document.getElementById('pbText')?.value?.trim()
+    if (!ruleText) return showError('Enter a rule description first')
+    await api('/api/playbook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol, direction, enforcement, ruleText, pinnedByUser: enforcement === 'TEMP_BLOCK' })
+    })
+    await refreshAll()
+  } catch (e) { showError('Add rule failed: ' + e.message) }
+}
+
+window.setRuleEnforcement = async (id, enforcement) => {
+  try {
+    await api('/api/playbook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, enforcement, pinnedByUser: enforcement === 'TEMP_BLOCK' })
+    })
+    await refreshAll()
+  } catch (e) { showError('Rule update failed: ' + e.message) }
+}
+
+window.toggleRuleActive = async (id, active) => {
+  try {
+    await api('/api/playbook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, active })
+    })
+    await refreshAll()
+  } catch (e) { showError('Toggle rule failed: ' + e.message) }
+}
+
+window.deleteRule = async (id) => {
+  try {
+    await api('/api/playbook/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id })
+    })
+    await refreshAll()
+  } catch (e) { showError('Delete rule failed: ' + e.message) }
+}
+
+window.analyzeNow = async () => {
+  const btn = document.getElementById('aiAnalyzeBtn')
+  const provider = document.getElementById('aiProviderSelect')?.value || 'auto'
+  if (btn) btn.textContent = 'Reviewing...'
+  try {
+    await api('/api/ai/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol: state.symbol, provider })
+    }, 30000)
+    await refreshAll()
+  } catch (e) { showError('AI review failed: ' + e.message) }
+  finally { if (btn) btn.textContent = 'Review Setup' }
+}
+
+window.askAiCopilot = async () => {
+  const inp = document.getElementById('aiAskInput')
+  const ans = document.getElementById('aiAskAnswer')
+  const btn = document.getElementById('aiAskBtn')
+  const q = inp?.value?.trim()
+  if (!q) return showError('Type a question for Ollama or Gemini first')
+  const provider = document.getElementById('aiProviderSelect')?.value || 'auto'
+  if (btn) btn.textContent = '...'
+  try {
+    const res = await api('/api/ai/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol: state.symbol, question: q, provider })
+    }, 30000)
+    if (ans) {
+      ans.style.display = 'block'
+      ans.innerHTML = `<div>${res.answer || '—'}</div><div class="small muted" style="margin-top:4px">${res.model || provider} · ${res.latencyMs || 0}ms</div>`
+    }
+  } catch (e) { showError('AI consultation failed: ' + e.message) }
+  finally { if (btn) btn.textContent = 'Ask' }
+}
+
+window.saveGeminiKeyInput = async () => {
+  const inp = document.getElementById('geminiKeyInput')
+  const key = inp?.value?.trim() || ''
+  try {
+    await api('/api/ai/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ geminiApiKey: key })
+    })
+    if (inp) inp.value = ''
+    await refreshAll()
+  } catch (e) { showError('Gemini key save failed: ' + e.message) }
+}
+
+window.setGeminiKey = async () => {
+  const key = window.prompt('Enter Gemini API Key (auto-used when Ollama is offline; leave empty to clear):', '')
+  if (key === null) return
+  try {
+    await api('/api/ai/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ geminiApiKey: key.trim() })
+    })
+    await refreshAll()
+  } catch (e) { showError('Gemini key save failed: ' + e.message) }
+}
+
+window.adjustWallet = async (action, amount) => {
+  try {
+    let act = action
+    let amt = amount
+    if (action === 'prompt') {
+      const cur = Math.round(state.portfolio?.equity || 20000)
+      const val = window.prompt('Set new wallet capital (INR):', String(cur))
+      if (val === null) return
+      amt = Number(val)
+      if (!Number.isFinite(amt) || amt < 0) return showError('Enter a valid amount >= 0')
+      act = 'set'
+    }
+    await api('/api/wallet', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: act, amount: amt })
+    })
+    await refreshAll()
+  } catch (e) { showError('Wallet update failed: ' + e.message) }
+}
+
+window.exportAiDataset = async () => {
+  try {
+    const res = await api('/api/ai/export-dataset')
+    const blob = new Blob([res.modelfile + '\n\n# --- JSONL EXAMPLES (' + res.exampleCount + ') ---\n' + res.jsonl], { type: 'text/plain' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = 'trading-qwen-training-bundle.txt'
+    a.click()
+  } catch (e) { showError('Export failed: ' + e.message) }
+}
+
+window.buildOllamaTrainedModel = async () => {
+  try {
+    const r = await api('/api/ai/build-model', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetModel: 'trading-qwen', activate: true })
+    })
+    if (r.ok) showError(`Trained & activated "${r.model}" with ${r.appliedRuleCount} Playbook rules!`)
+    await refreshAll()
+  } catch (e) { showError('Model rebuild failed: ' + e.message) }
+}
+
+window.saveTelegramConfig = async () => {
+  try {
+    const tokenEl = document.getElementById('tgTokenInput')
+    const token = tokenEl?.value?.trim()
+    const chatId = document.getElementById('tgChatInput')?.value?.trim() || ''
+    const webhookUrl = document.getElementById('tgWebhookInput')?.value?.trim() || ''
+    const payload = {
+      ...(token ? { token } : {}),
+      chatId,
+      webhookUrl,
+      preAlerts: Boolean(document.getElementById('nfPre')?.checked),
+      entryAlerts: Boolean(document.getElementById('nfEntry')?.checked),
+      trailAlerts: Boolean(document.getElementById('nfTrail')?.checked),
+      exitAlerts: Boolean(document.getElementById('nfExit')?.checked),
+      telegramEnabled: Boolean(document.getElementById('nfTgOn')?.checked)
+    }
+    const res = await api('/api/telegram/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+    if (tokenEl) tokenEl.value = ''
+    const tg = res.telegram || {}
+    state.tgMsg = tg.ok
+      ? `✅ Saved! Bot @${tg.botUsername || 'connected'}${tg.hasChatId ? ' (Chat linked)' : ' — now open Telegram and send /start to your bot!'}`
+      : `⚠️ Saved settings, Telegram check: ${tg.error || 'disabled'}`
+    await refreshAll()
+  } catch (e) { showError('Telegram save failed: ' + e.message) }
+}
+
+window.sendTestAlert = async () => {
+  try {
+    const res = await api('/api/telegram/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    const tg = res.results?.telegram
+    state.tgMsg = tg?.ok
+      ? `✅ Test sent to Dashboard, Sound & Telegram (msgId=${tg.messageId})!`
+      : `Dashboard toast sent! Telegram: ${tg?.error || 'not configured'}`
+    await refreshAll()
+  } catch (e) { showError('Test alert failed: ' + e.message) }
+}
+
+document.getElementById('tgHeaderBtn').onclick = () => {
+  state.tab = 'alerts'
+  document.querySelectorAll('#drawerTabs .tabBtn').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'alerts'))
+  renderDrawer()
+  document.getElementById('tgConfigCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+
+// ==================== MAIN REFRESH ====================
+async function refreshAll() {
+  try {
+    const st = await api('/api/status')
+    state.status = st
+    if (!state.symbol) state.symbol = st.symbols?.[0]?.id
+
+    const [scanner, mkt, barsRes, portfolio, journalRes, playbookRes, signalsRes, logsRes, alertsRes, tgRes] = await Promise.all([
+      api('/api/scanner'),
+      api(`/api/market?symbol=${encodeURIComponent(state.symbol)}`),
+      api(`/api/bars?symbol=${encodeURIComponent(state.symbol)}&tf=${encodeURIComponent(state.tf)}&limit=390&today=1`),
+      api('/api/portfolio'),
+      api('/api/journal?limit=200'),
+      api('/api/playbook'),
+      api('/api/signals?limit=50'),
+      api('/api/logs?limit=120'),
+      api('/api/alerts?limit=60'),
+      api('/api/telegram/status')
+    ])
+
+    state.scanner = scanner
+    state.barsRes = barsRes
+    state.portfolio = portfolio
+    state.journal = journalRes
+    state.playbook = playbookRes
+    state.tgStatus = tgRes
+    state.signals = signalsRes.signals || []
+    state.logs = logsRes.logs || []
+    state.alerts = alertsRes.alerts || []
+    updateAlertsBadge()
+
+    document.getElementById('chartSymTitle').textContent = `${state.symbol} (${barsRes.interval}) · ${barsRes.currency}${barsRes.unit ? '/' + barsRes.unit : ''}`
+    const mb = document.getElementById('mktBadge')
+    mb.textContent = mkt.status === 'open' ? 'MARKET OPEN' : `CLOSED (${mkt.reason.replace('closed_', '')})`
+    mb.className = `badge ${mkt.status === 'open' ? 'b-green' : 'b-red'}`
+
+    renderHeader(st)
+    renderKpis(portfolio, st)
+    renderScanner(scanner)
+    if (state.view === 'price') updateCharts(barsRes, portfolio.ledger)
+    else renderEquityCurve(portfolio)
+    renderAiPanel(barsRes)
+    renderDecisionPanel(barsRes)
+    renderPositionPanel(barsRes, portfolio)
+    renderQualityPanel(barsRes)
+    renderDrawer()
+  } catch (e) {
+    showError('Refresh error: ' + e.message)
+  }
+}
+
+// ==================== EVENT LISTENERS ====================
+document.getElementById('tfGroup').addEventListener('click', (e) => {
+  const btn = e.target.closest('.segBtn')
+  if (!btn) return
+  state.tf = btn.dataset.tf
+  document.querySelectorAll('#tfGroup .segBtn').forEach((b) => b.classList.toggle('active', b === btn))
+  disposeCharts()
+  refreshAll()
+})
+
+document.getElementById('viewGroup').addEventListener('click', (e) => {
+  const btn = e.target.closest('.segBtn')
+  if (!btn) return
+  state.view = btn.dataset.view
+  document.querySelectorAll('#viewGroup .segBtn').forEach((b) => b.classList.toggle('active', b === btn))
+  document.getElementById('priceChartContainer').style.display = state.view === 'price' ? 'flex' : 'none'
+  document.getElementById('equityChartContainer').style.display = state.view === 'equity' ? 'block' : 'none'
+  document.getElementById('chartHud').style.display = state.view === 'price' ? 'flex' : 'none'
+  refreshAll()
+})
+
+document.getElementById('overlayToggles').addEventListener('click', (e) => {
+  const btn = e.target.closest('.btn')
+  if (!btn?.dataset.ov) return
+  const ov = btn.dataset.ov
+  state.overlays[ov] = !state.overlays[ov]
+  btn.classList.toggle('active', state.overlays[ov])
+  if (state.view === 'price' && state.barsRes) updateCharts(state.barsRes, state.portfolio?.ledger)
+})
+
+document.getElementById('drawerTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.tabBtn')
+  if (!btn?.dataset.tab) return
+  state.tab = btn.dataset.tab
+  document.querySelectorAll('#drawerTabs .tabBtn').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab))
+  renderDrawer()
+})
+
+document.getElementById('cycleBtn').onclick = async () => {
+  try { await api('/api/cycle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); await refreshAll() } catch (e) { showError(e.message) }
+}
+
+document.getElementById('pauseBtn').onclick = async () => {
+  const st = state.status
+  if (!st) return
+  try {
+    await api(st.paused ? '/api/resume' : '/api/pause', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    await refreshAll()
+  } catch (e) { showError(e.message) }
+}
+
+document.getElementById('dryBtn').onclick = async () => {
+  try {
+    await api('/api/mode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dryRun: !state.status?.dryRun }) })
+    await refreshAll()
+  } catch (e) { showError(e.message) }
+}
+
+document.getElementById('aiModeBtn').onclick = async () => {
+  const modes = ['VETO_ACTIVE', 'ADVISORY', 'OFF']
+  const cur = state.status?.ai?.mode || 'VETO_ACTIVE'
+  const next = modes[(modes.indexOf(cur) + 1) % modes.length]
+  try {
+    await api('/api/ai/mode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: next }) })
+    await refreshAll()
+  } catch (e) { showError(e.message) }
+}
+
+document.getElementById('alertPermBtn').onclick = () => {
+  state.alertsEnabled = !state.alertsEnabled
+  document.getElementById('alertPermBtn').textContent = state.alertsEnabled ? '🔔 Alerts: ON' : '🔕 Alerts: OFF'
+  document.getElementById('alertPermBtn').classList.toggle('active', state.alertsEnabled)
+  if (state.alertsEnabled) Notification.requestPermission()
+}
+
+function refreshAiHealth() {
+  const pill = document.getElementById('aiPill')
+  const txt = document.getElementById('aiPillText')
+  if (!state.status?.ai) return
+  const ai = state.status.ai
+  const ok = ai.mode !== 'OFF' && ai.healthy !== false
+  pill.className = `pill ${ok ? 'live' : 'stale'}`
+  txt.textContent = `AI · ${ai.model || 'qwen3.5:4b'}${ai.mode === 'OFF' ? ' (OFF)' : ''}`
+}
+
+// ==================== SSE ====================
+function connectSse() {
+  try {
+    const es = new EventSource('/api/events')
+    es.addEventListener('alert', (ev) => {
+      try {
+        const alert = JSON.parse(ev.data)
+        state.alerts = [alert, ...(state.alerts || [])].slice(0, 60)
+        updateAlertsBadge()
+        playChime(alert.kind)
+        showToast(alert)
+        notifyDesktop(alert)
+        if (state.tab === 'alerts') renderDrawer()
+      } catch {}
+    })
+    es.addEventListener('tick', () => {
+      const pill = document.getElementById('feedPill')
+      if (pill) {
+        pill.style.boxShadow = '0 0 12px rgba(34,197,94,0.75)'
+        setTimeout(() => { pill.style.boxShadow = '' }, 650)
+      }
+      refreshAll()
+    })
+    es.onerror = () => {
+      setTimeout(connectSse, 5000)
+    }
+  } catch {}
+}
+connectSse()
+
+setInterval(refreshAll, 5000)
+setInterval(() => {
+  const next = state.status?.nextPollAt
+  if (next) {
+    const s = Math.max(0, Math.round((Date.parse(next) - Date.now()) / 1000))
+    const fast = state.status?.fastMode ? ' ⚡15s' : ''
+    document.getElementById('nextPollText').textContent = `next ${Math.floor(s/60)}m${String(s%60).padStart(2,'0')}s${fast}`
+  }
+}, 1000)
+setInterval(refreshAiHealth, 30000)
+refreshAll()
+  </script>
+</body>
+
+</html>

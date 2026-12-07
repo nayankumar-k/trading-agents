@@ -1,0 +1,242 @@
+// Unit & integration tests for closed-loop mistake learning, Playbook guardrails,
+// compact AI memory prompts, shadow trade evaluation, and Modelfile/JSONL exports.
+import assert from 'node:assert/strict'
+import { mkdtempSync, existsSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { OllamaAnalyst } from '../lib/ai.js'
+import {
+  classifyMistake,
+  updatePlaybookFromTrade,
+  evaluatePlaybookGuards,
+  buildCompactMemoryContext,
+  evaluateShadowOutcome,
+  computeCalibrationMetrics,
+  buildTrainingExports
+} from '../lib/learner.js'
+import { buildMarketPacket } from '../lib/ai.js'
+import { Store } from '../lib/store.js'
+import { Agent } from '../lib/agent.js'
+import { TelegramBot, escHtml } from '../lib/telegram.js'
+import { NotificationHub } from '../lib/notify.js'
+
+let passed = 0
+async function test(name, fn) {
+  try {
+    await fn()
+    passed++
+    console.log(`ok - ${name}`)
+  } catch (e) {
+    console.error(`FAIL - ${name}: ${e.message}`)
+    process.exitCode = 1
+  }
+}
+
+await test('classifyMistake detects BARRIER_ENTRY and FEE_DRAG_LOSS accurately', () => {
+  const goldLoss = classifyMistake({
+    symbol: 'GOLD', direction: 'short', nearestLevel: '0.03 ATR to S1',
+    exitReason: 'STOP_LOSS', netPnl: -256.81, grossPnl: -199.14, rMultipleRealized: -1.29,
+    maxFavorableR: 0.36, maxAdverseR: 0.64, durationMin: 29
+  })
+  assert.equal(goldLoss.category, 'BARRIER_ENTRY')
+  assert.ok(goldLoss.avoidanceRule.includes('S1'))
+
+  const feeLoss = classifyMistake({
+    symbol: 'NIFTY50', direction: 'long', nearestLevel: '2.5 ATR to R1',
+    exitReason: 'EMA_CROSS_EXIT', netPnl: -12, grossPnl: 18, rMultipleRealized: -0.05
+  })
+  assert.equal(feeLoss.category, 'FEE_DRAG_LOSS')
+})
+
+await test('Balanced Playbook escalates on 2 consecutive losses and blocks on 1-2 star rating', () => {
+  let rules = []
+  const loss1 = {
+    id: 't1', symbol: 'GOLD', direction: 'short', status: 'closed', netPnl: -250,
+    rMultipleRealized: -1.2, nearestLevel: '0.03 ATR to S1', entryThesis: 'Shooting Star @ EMA20', regime: 'TRENDING_DOWN'
+  }
+  rules = updatePlaybookFromTrade(rules, loss1).rules
+  assert.equal(rules.length, 1)
+  assert.equal(rules[0].enforcement, 'WARN_PROMPT')
+
+  // 2nd consecutive loss -> escalates to SOFT_CAUTION (0.5x size)
+  const loss2 = { ...loss1, id: 't2', netPnl: -180, rMultipleRealized: -0.9 }
+  rules = updatePlaybookFromTrade(rules, loss2).rules
+  assert.equal(rules[0].enforcement, 'SOFT_CAUTION')
+
+  const g = evaluatePlaybookGuards(rules, { symbol: 'GOLD', direction: 'short', pattern: 'SHOOTING_STAR', nearestBarrierDistAtr: 0.1 })
+  assert.equal(g.sizeMultiplier, 0.5)
+  assert.equal(g.enforcement, 'SOFT_CAUTION')
+})
+
+await test('buildMarketPacket injects compact HIST and MEM lines within token budget', () => {
+  const packet = buildMarketPacket({
+    symbol: 'GOLD',
+    currency: 'USD',
+    rows: [{ close: 3521, ema20: 3530, ema50: 3546, ema200: 3589, supertrendDir: -1, adx: 27, rsi: 36, stochK: 41 }],
+    decision: { score: 84, directionBias: 'short', regime: 'TRENDING_DOWN', htf15mTrend: 'bearish', htf1hTrend: 'bearish', detectedPattern: { pattern: 'SHOOTING_STAR' }, checks: [{ id: 'levels', value: '0.03 ATR to S1' }] },
+    journalHistory: [{ symbol: 'GOLD', direction: 'short', status: 'closed', netPnl: -256.81, rMultipleRealized: -1.29 }],
+    playbookRules: [{ id: 'GOLD|short|SHOOTING_STAR|BARRIER_ENTRY', symbol: 'GOLD', direction: 'short', pattern: 'SHOOTING_STAR', mistakeCategory: 'BARRIER_ENTRY', ruleText: 'Avoid GOLD SHORT <0.5 ATR S1', enforcement: 'WARN_PROMPT', active: true, lossesCount: 1, updatedAt: '2026-11-25T09:00:00Z' }]
+  })
+  assert.ok(packet.compactLine.includes('HIST:GOLD=0W/1L(-1.29R)'), packet.compactLine)
+  assert.ok(packet.compactLine.includes('MEM:1)Avoid GOLD SHORT <0.5 ATR S1'), packet.compactLine)
+})
+
+await test('Shadow evaluation tracks VETO accuracy and auto-demotes 3 consecutive false blocks', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'trading-learner-'))
+  const store = new Store(path.join(dir, 'state.json'))
+  const rule = store.upsertPlaybookRule({
+    id: 'TEST|long|*|NOISE_STOP_OUT',
+    symbol: 'TEST', direction: 'long', pattern: '*',
+    mistakeCategory: 'NOISE_STOP_OUT',
+    ruleText: 'Avoid noisy TEST long',
+    enforcement: 'TEMP_BLOCK',
+    pinnedByUser: false
+  })
+  assert.ok(existsSync(path.join(dir, 'playbook.json')))
+
+  // Simulate 3 blocked shadow setups that all hit target1 (WIN = missed winners)
+  for (let i = 1; i <= 3; i++) {
+    const sh = store.addShadow({
+      id: `sh-${i}`, symbol: 'TEST', direction: 'long', status: 'OPEN',
+      entryPrice: 100, stopLoss: 98, target1: 103, slDistance: 2,
+      estRiskInr: 150, blockedBy: 'Playbook Guardrail', blockSource: 'PLAYBOOK_BLOCK',
+      ruleId: rule.id, barTime: `2026-11-25T0${i}:00:00Z`, createdAt: `2026-11-25T0${i}:00:00Z`
+    })
+    const out = evaluateShadowOutcome(sh, { high: 103.5, low: 99.5, close: 103, t: `2026-11-25T0${i}:15:00Z` })
+    assert.equal(out.outcome, 'WIN')
+    store.updateShadow(sh.id, out)
+  }
+
+  const updatedRule = store.getPlaybook().find((r) => r.id === rule.id)
+  assert.equal(updatedRule.shadowFalseBlocks, 3)
+  assert.equal(updatedRule.enforcement, 'WARN_PROMPT', 'auto-demoted after 3 consecutive false blocks')
+
+  const cal = computeCalibrationMetrics(store.getJournal(), store.getShadows(), store.getPlaybook())
+  assert.equal(cal.shadowStats.missedCount, 3)
+  assert.equal(cal.shadowStats.vetoAccuracyPct, 0)
+
+  const exp = buildTrainingExports({ journal: [], shadows: store.getShadows(), playbook: store.getPlaybook() })
+  assert.ok(exp.modelfile.includes('FROM qwen3.5:4b'))
+  assert.equal(exp.exampleCount, 3)
+
+  rmSync(dir, { recursive: true, force: true })
+})
+
+await test('Agent creates shadow trade on AI VETO and closes it when bar hits SL', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'trading-shadow-agent-'))
+  const store = new Store(path.join(dir, 'state.json'))
+  const t0 = Date.UTC(2026, 0, 1, 3, 45)
+  const makeRising = (n, lastLow = null) => Array.from({ length: n }, (_, i) => {
+    const close = 100 + i
+    return {
+      t: new Date(t0 + i * 5 * 60_000).toISOString(),
+      open: close - 0.4,
+      high: close + 0.6,
+      low: i === n - 1 && lastLow !== null ? lastLow : close - 0.6,
+      close,
+      volume: 1000
+    }
+  })
+  let bars = makeRising(30)
+  const cfg = {
+    symbols: [{ id: 'TEST', type: 'index', hours: { open: '00:00', close: '23:59', tz: '+00:00' }, holidays: [] }],
+    interval: '5min',
+    strategy: { fastEma: 3, slowEma: 5, rsiPeriod: 14, allowShorts: false },
+    risk: { stopAtrMult: 1, takeProfitRMult: 1.5, minStopPct: 0.1, maxOpenPositions: 3, maxPortfolioRiskPercent: 50 },
+    wallet: { startingEquity: 20000, currency: 'INR', riskPerTradePercent: 1, maxLeverage: 10 },
+    charges: { brokerFlatFee: 0, exchangePct: 0.05, sttPct: 0.025, gstPct: 18 },
+    monitoring: { pollMs: 60000, skipOutsideHours: false },
+    ai: { model: 'qwen3.5:4b', mode: 'VETO_ACTIVE', minQuantScoreToConsult: 0 }
+  }
+  const vetoAi = { mode: 'VETO_ACTIVE', analyzeSetup: async () => ({ status: 'OK', model: 'qwen3.5:4b', verdict: 'VETO', thesis: 'Barrier ahead', riskFlags: ['R1'], suggestedAction: 'SKIP', latencyMs: 10 }) }
+  const agent = new Agent({ config: cfg, store, provider: { getBars: async () => bars.map((b) => ({ ...b })) }, telegram: null, ai: vetoAi })
+  await agent.processSymbol(cfg.symbols[0], new Date('2026-01-01T06:00:00Z'))
+  assert.equal(store.getPosition('TEST'), null, 'AI VETO skips real trade')
+  assert.equal(store.getShadows().length, 1, 'Shadow entry logged for AI VETO')
+  assert.equal(store.getShadows()[0].status, 'OPEN')
+
+  // Next bar drops sharply through shadow SL -> AI VETO validated as SAVED
+  bars = makeRising(30, 80)
+  await agent.processSymbol(cfg.symbols[0], new Date('2026-01-01T06:05:00Z'))
+  const closedShadow = store.getShadows()[0]
+  assert.equal(closedShadow.status, 'CLOSED')
+  assert.equal(closedShadow.outcome, 'LOSS')
+
+  rmSync(dir, { recursive: true, force: true })
+})
+
+await test('TelegramBot persists token/chatId across reload, escapes HTML, and handles /start /wallet /pause', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'trading-tg-'))
+  const s1 = new Store(path.join(dir, 'state.json'))
+  s1.setRuntime({ telegramToken: '999:TEST_TOKEN' })
+  const cfg = { symbols: [{ id: 'GOLD' }], interval: '5min', wallet: { startingEquity: 20000 }, telegram: { tokenEnv: 'UNUSED_ENV_TEST', pollMs: 30000 }, notifications: {} }
+  const sent = []
+  let pausedCalled = false
+  const bot1 = new TelegramBot({ store: s1, config: cfg })
+  bot1.setAgent({ paused: false, dryRun: false, setPaused: (v) => { pausedCalled = v } })
+  bot1.sendMessage = async (text, chatId) => { sent.push({ text, chatId }); return { ok: true, messageId: 1 } }
+
+  bot1.handleMessage({ text: '/start', chat: { id: 12345678 } })
+  bot1.handleMessage({ text: '/wallet', chat: { id: 12345678 } })
+  bot1.handleMessage({ text: '/pause', chat: { id: 12345678 } })
+  assert.equal(pausedCalled, true)
+  assert.equal(sent.length, 3)
+
+  // Reload Store and TelegramBot -> token & chatId survive restart
+  const s2 = new Store(path.join(dir, 'state.json'))
+  const bot2 = new TelegramBot({ store: s2, config: cfg })
+  assert.equal(bot2.enabled, true)
+  assert.equal(bot2.targetChatId, '12345678')
+  assert.equal(escHtml('A < 0.35 & B > 1'), 'A &lt; 0.35 &amp; B &gt; 1')
+
+  // NotificationHub routes once per alert and respects skipTelegram + event toggles
+  const hub = new NotificationHub({ config: cfg, store: s2, telegram: bot2 })
+  let tgCalls = 0
+  bot2.sendRichAlert = async () => { tgCalls++; return { ok: true } }
+  hub.emit({ kind: 'PRE_ENTRY', symbol: 'GOLD', headline: 'Armed <0.35 ATR' })
+  hub.emit({ kind: 'TEST', symbol: 'SYSTEM', headline: 'Local only', skipTelegram: true })
+  hub.setConfig({ preAlerts: false })
+  const suppressed = hub.emit({ kind: 'PRE_ENTRY', symbol: 'SILVER', headline: 'Muted' })
+  assert.equal(tgCalls, 1)
+  assert.equal(suppressed, null)
+
+  rmSync(dir, { recursive: true, force: true })
+})
+
+await test('OllamaAnalyst falls back to Gemini API when Ollama is unreachable', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'trading-ai-gem-'))
+  const store = new Store(path.join(dir, 'state.json'))
+  const cfg = { ai: { baseUrl: 'http://127.0.0.1:19999', model: 'qwen3.5:4b', geminiModel: 'gemini-2.5-flash', mode: 'VETO_ACTIVE' } }
+  const analyst = new OllamaAnalyst(cfg, store)
+  analyst.setConfig({ geminiApiKey: 'test-gem-key' })
+
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = String(url)
+    if (u.includes('19999')) throw new Error('ECONNREFUSED')
+    if (u.includes('generativelanguage.googleapis.com')) {
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({ v: 'A', r: 'Clean breakout' }) }] } }]
+        })
+      }
+    }
+    throw new Error(`unexpected URL: ${u}`)
+  }
+  try {
+    const h = await analyst.checkHealth(true)
+    assert.equal(h.ok, true)
+    assert.equal(h.provider, 'gemini')
+    const res = await analyst.analyzeSetup({ symbol: 'NIFTY50', directionBias: 'long', compactLine: 'NIFTY50 LONG s=85' }, { evalBarTime: '2026-11-27T04:00:00Z' })
+    assert.equal(res.status, 'OK')
+    assert.equal(res.model, 'gemini-2.5-flash')
+    assert.equal(res.verdict, 'APPROVE')
+  } finally {
+    globalThis.fetch = origFetch
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+console.log(`\n${passed} learner tests passed`)
+

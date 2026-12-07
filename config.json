@@ -1,0 +1,294 @@
+{
+  "symbols": [
+    {
+      "id": "NIFTY50",
+      "providerSymbol": "^NSEI",
+      "type": "index",
+      "currency": "INR",
+      "unit": "pts",
+      "optionLotSize": 75,
+      "optionStep": 50,
+      "hours": {
+        "open": "09:15",
+        "close": "15:30",
+        "tz": "+05:30"
+      },
+      "holidays": [
+        "2026-01-15",
+        "2026-01-26",
+        "2026-02-15",
+        "2026-03-03",
+        "2026-03-26",
+        "2026-03-31",
+        "2026-04-03",
+        "2026-04-14",
+        "2026-05-01",
+        "2026-05-28",
+        "2026-06-26",
+        "2026-09-14",
+        "2026-10-02",
+        "2026-10-20",
+        "2026-11-10",
+        "2026-11-24",
+        "2026-12-25"
+      ]
+    },
+    {
+      "id": "BANKNIFTY",
+      "providerSymbol": "^NSEBANK",
+      "type": "index",
+      "currency": "INR",
+      "unit": "pts",
+      "optionLotSize": 30,
+      "optionStep": 100,
+      "hours": {
+        "open": "09:15",
+        "close": "15:30",
+        "tz": "+05:30"
+      },
+      "holidays": [
+        "2026-01-26",
+        "2026-03-03",
+        "2026-03-26",
+        "2026-03-31",
+        "2026-04-03",
+        "2026-04-14",
+        "2026-05-01",
+        "2026-05-28",
+        "2026-06-26",
+        "2026-09-14",
+        "2026-10-02",
+        "2026-10-20",
+        "2026-11-10",
+        "2026-11-24",
+        "2026-12-25"
+      ]
+    },
+    {
+      "id": "NIFTY_IT",
+      "providerSymbol": "^CNXIT",
+      "type": "index",
+      "currency": "INR",
+      "unit": "pts",
+      "optionLotSize": 25,
+      "optionStep": 100,
+      "hours": {
+        "open": "09:15",
+        "close": "15:30",
+        "tz": "+05:30"
+      },
+      "holidays": [
+        "2026-01-26",
+        "2026-03-03",
+        "2026-03-26",
+        "2026-03-31",
+        "2026-04-03",
+        "2026-04-14",
+        "2026-05-01",
+        "2026-05-28",
+        "2026-06-26",
+        "2026-09-14",
+        "2026-10-02",
+        "2026-10-20",
+        "2026-11-10",
+        "2026-11-24",
+        "2026-12-25"
+      ]
+    },
+    {
+      "id": "FINNIFTY",
+      "providerSymbol": "NIFTY_FIN_SERVICE.NS",
+      "type": "index",
+      "currency": "INR",
+      "unit": "pts",
+      "optionLotSize": 65,
+      "optionStep": 50,
+      "hours": {
+        "open": "09:15",
+        "close": "15:30",
+        "tz": "+05:30"
+      },
+      "holidays": [
+        "2026-01-26",
+        "2026-03-03",
+        "2026-03-26",
+        "2026-03-31",
+        "2026-04-03",
+        "2026-04-14",
+        "2026-05-01",
+        "2026-05-28",
+        "2026-06-26",
+        "2026-09-14",
+        "2026-10-02",
+        "2026-10-20",
+        "2026-11-10",
+        "2026-11-24",
+        "2026-12-25"
+      ]
+    },
+    {
+      "id": "GOLD",
+      "providerSymbol": "GC=F",
+      "type": "commodity",
+      "currency": "USD",
+      "unit": "oz",
+      "hours": {
+        "open": "00:00",
+        "close": "23:59",
+        "tz": "+05:30"
+      },
+      "holidays": []
+    },
+    {
+      "id": "SILVER",
+      "providerSymbol": "SI=F",
+      "type": "commodity",
+      "currency": "USD",
+      "unit": "oz",
+      "hours": {
+        "open": "00:00",
+        "close": "23:59",
+        "tz": "+05:30"
+      },
+      "holidays": []
+    },
+    {
+      "id": "CRUDE_OIL",
+      "providerSymbol": "CL=F",
+      "type": "commodity",
+      "currency": "USD",
+      "unit": "bbl",
+      "hours": {
+        "open": "00:00",
+        "close": "23:59",
+        "tz": "+00:00"
+      },
+      "holidays": []
+    }
+  ],
+  "interval": "5min",
+  "outputSize": 1200,
+  "strategy": {
+    "name": "Sniper-Pattern-v3",
+    "mode": "multifactor",
+    "signalTimeframeMin": 15,
+    "requirePattern": true,
+    "minRewardToFeeMult": 6.0,
+    "fastEma": 20,
+    "slowEma": 50,
+    "supertrendPeriod": 10,
+    "supertrendMult": 2.2,
+    "rsiPeriod": 14,
+    "adxPeriod": 14,
+    "allowShorts": true,
+    "minScore": 76,
+    "minAdx": 20,
+    "minRsiLong": 44,
+    "maxRsiLong": 67,
+    "minRsiShort": 33,
+    "maxRsiShort": 56,
+    "maxExtensionAtr": 1.8,
+    "htfFilter": true,
+    "htfIntervalMin": 60,
+    "requireClosedBar": true,
+    "exitConfirmBars": 5
+  },
+  "risk": {
+    "stopLossPct": 2,
+    "takeProfitPct": 4,
+    "stopAtrMult": 2.2,
+    "takeProfitRMult": 2.5,
+    "minStopPct": 0.45,
+    "breakevenAtR": 1.0,
+    "trailStartR": 1.5,
+    "trailAtrMult": 1.1,
+    "cooldownBarsAfterSl": 4,
+    "dailyMaxLossPct": 4,
+    "minExpectedRoiPct": 12,
+    "eodSquareOff": "15:20",
+    "maxOpenPositions": 1,
+    "maxPortfolioRiskPercent": 8,
+    "equityPercentPerTrade": 2,
+    "autoExecute": true
+  },
+  "wallet": {
+    "startingEquity": 20000,
+    "currency": "INR",
+    "riskPerTradePercent": 2,
+    "maxLeverage": 3,
+    "capitalPerTradePercent": 100,
+    "optionMode": true,
+    "note": "One position at a time. Index trades size by option lots from free wallet capital; commodities size by risk & leverage."
+  },
+  "rotation": {
+    "enabled": true,
+    "mode": "advanced",
+    "minScoreAdvantage": 15,
+    "minCandidateScore": 82,
+    "minHoldMinutes": 20,
+    "skipNearTargetPct": 50,
+    "skipAboveR": 0.75,
+    "blockBeforeEodMinutes": 30,
+    "trimToMaxOnStart": true,
+    "note": "Advanced switching: only switch when candidate >= 82, Δscore >= 15, held >= 20m, held < 0.75R & < 50% TP, and >= 30m before EOD."
+  },
+  "charges": {
+    "brokerFlatFee": 40,
+    "exchangePct": 0.05,
+    "sttPct": 0.025,
+    "gstPct": 18,
+    "note": "brokerFlatFee=40 (₹20 buy + ₹20 sell); exchangePct on both legs; sttPct on exit; gstPct (18%) on exchange+STT+brokerage."
+  },
+  "monitoring": {
+    "pollMs": 30000,
+    "fastPollMs": 15000,
+    "skipOutsideHours": true
+  },
+  "earlyTrigger": {
+    "enabled": true,
+    "use5mReversalIn15mZone": true,
+    "liveBreakoutTrigger": true,
+    "breakoutBufferAtr": 0.05
+  },
+  "notifications": {
+    "preAlerts": true,
+    "sound": true,
+    "desktop": true,
+    "webhookUrl": ""
+  },
+  "server": {
+    "port": 3000
+  },
+  "ai": {
+    "provider": "ollama",
+    "baseUrl": "http://127.0.0.1:11434",
+    "model": "qwen3.5:4b",
+    "geminiModel": "gemini-2.5-flash",
+    "geminiKeyEnv": "GEMINI_API_KEY",
+    "mode": "VETO_ACTIVE",
+    "minQuantScoreToConsult": 60,
+    "cautionSizeMultiplier": 0.5,
+    "failPolicy": "quant_only",
+    "timeoutMs": 60000,
+    "keepAlive": "30m"
+  },
+  "telegram": {
+    "enabled": true,
+    "tokenEnv": "TELEGRAM_BOT_TOKEN",
+    "pollMs": 30000
+  },
+  "data": {
+    "twelve": {
+      "provider": "twelvedata",
+      "apikeyEnv": "TWELVE_DATA_API_KEY"
+    },
+    "alphaVantage": {
+      "provider": "alphavantage",
+      "apikeyEnv": "ALPHA_VANTAGE_API_KEY"
+    },
+    "yahoo": {
+      "provider": "yahoo",
+      "apikeyEnv": ""
+    }
+  }
+}
