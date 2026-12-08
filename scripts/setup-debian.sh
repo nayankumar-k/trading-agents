@@ -12,8 +12,12 @@ fi
 sudo systemctl enable --now docker
 sudo usermod -aG docker "$USER" || true
 
-echo "=== 1b. Disabling Sleep / Suspend on Debian ==="
+echo "=== 1b. Disabling Sleep / Suspend & Ensuring 2GB Swap on Debian ==="
 sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+if [ -z "$(swapon --show --noheadings)" ] && [ ! -f /swapfile ]; then
+  sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+  echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+fi
 
 echo "=== 2. Creating Bare Git Repo & App Directory ==="
 mkdir -p "$HOME/trading-agents.git" "$HOME/trading-agents/data"
@@ -29,8 +33,10 @@ GIT_WORK_TREE="$HOME/trading-agents" git --git-dir="$HOME/trading-agents.git" ch
 cd "$HOME/trading-agents"
 if docker info >/dev/null 2>&1; then
   docker compose up -d --build --remove-orphans
+  (docker exec trading-ollama ollama list 2>/dev/null | grep -q "qwen2.5:1.5b" || docker exec -d trading-ollama ollama pull qwen2.5:1.5b) || true
 else
   sudo docker compose up -d --build --remove-orphans
+  (sudo docker exec trading-ollama ollama list 2>/dev/null | grep -q "qwen2.5:1.5b" || sudo docker exec -d trading-ollama ollama pull qwen2.5:1.5b) || true
 fi
 echo "✅ Docker deployed trading-agent at $(date)"
 EOF

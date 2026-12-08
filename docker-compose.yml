@@ -1,9 +1,25 @@
 services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: trading-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_NUM_PARALLEL=1
+      - OLLAMA_MAX_LOADED_MODELS=1
+      - OLLAMA_KEEP_ALIVE=30m
+    mem_limit: 2400m
+
   trading-agent:
     build: .
     image: trading-agents:latest
     container_name: trading-agent
     restart: unless-stopped
+    depends_on:
+      - ollama
     ports:
       - "3000:3000"
     volumes:
@@ -11,9 +27,14 @@ services:
     environment:
       - NODE_ENV=production
       - TZ=Asia/Kolkata
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - OLLAMA_MODEL=qwen2.5:1.5b
       # Optional env overrides (or configure via UI):
       # - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
       # - GEMINI_API_KEY=${GEMINI_API_KEY:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     mem_limit: 512m
+
+volumes:
+  ollama_data:
