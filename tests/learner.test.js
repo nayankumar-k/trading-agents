@@ -286,6 +286,17 @@ await test('LlmTraceStore logs prompts, scrubs secrets, enforces 10-day retentio
   const otlp = tracer.toOtlpExport(kept)
   assert.equal(otlp.resourceSpans[0].scopeSpans[0].spans.length, 1)
   assert.equal(otlp.resourceSpans[0].scopeSpans[0].spans[0].name, 'analyzeSetup.CRUDE_OIL')
+  const projAttr = otlp.resourceSpans[0].resource.attributes.find((a) => a.key === 'openinference.project.name')
+  assert.equal(projAttr?.value?.stringValue, 'trading-agent')
+
+  // Verify non-LLM essential monitoring events (tradeEntry, entrySkip, providerError)
+  tracer.appendEvent({ taskType: 'entrySkip', symbol: 'NIFTY50', message: 'Skipped NIFTY50', detail: 'AI VETO' })
+  tracer.appendEvent({ taskType: 'providerError', symbol: 'SILVER', status: 'ERROR', message: 'Fetch failed', error: 'timeout' })
+  const allOtlp = tracer.toOtlpExport(tracer.query({ days: 10 }))
+  const skipSpan = allOtlp.resourceSpans[0].scopeSpans[0].spans.find((s) => s.name === 'entrySkip.NIFTY50')
+  assert.equal(skipSpan.attributes.find((a) => a.key === 'openinference.span.kind')?.value?.stringValue, 'GUARDRAIL')
+  const errSpan = allOtlp.resourceSpans[0].scopeSpans[0].spans.find((s) => s.name === 'providerError.SILVER')
+  assert.equal(errSpan.status.code, 2)
 
   // Verify OllamaAnalyst records into tracer
   const store = new Store(path.join(tDir, 'state.json'))
