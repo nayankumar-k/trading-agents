@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, existsSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { OllamaAnalyst } from '../lib/ai.js'
+import { OllamaAnalyst, buildMarketPacket, estimateDenseTokens, fitPromptToBudget } from '../lib/ai.js'
+import { computeRiskMetrics } from '../lib/risk-metrics.js'
 import { LlmTraceStore } from '../lib/llm-trace.js'
 import {
   classifyMistake,
@@ -17,7 +18,6 @@ import {
   computeCalibrationMetrics,
   buildTrainingExports
 } from '../lib/learner.js'
-import { buildMarketPacket } from '../lib/ai.js'
 import { Store } from '../lib/store.js'
 import { Agent } from '../lib/agent.js'
 import { TelegramBot, escHtml } from '../lib/telegram.js'
@@ -348,6 +348,75 @@ await test('LlmTraceStore logs prompts, scrubs secrets, enforces 10-day retentio
   } finally {
     globalThis.fetch = origFetch
     rmSync(tDir, { recursive: true, force: true })
+  }
+})
+
+await test('computeRiskMetrics computes Sharpe, Sortino, Calmar, 95% VaR, and filters split outliers', () => {
+  const rm = computeRiskMetrics({
+    startingEquity: 20000,
+    trades: [
+      { netPnl: 1200 },
+      { netPnl: -400 },
+      { netPnl: 1500 },
+      { netPnl: -350 },
+      { netPnl: 900 },
+      { netPnl: 1100 }
+    ]
+  })
+  assert.equal(rm.samplesCount, 6)
+  assert.ok(rm.sharpe > 1, `expected positive Sharpe, got ${rm.sharpe}`)
+  assert.ok(rm.sortino > 1, `expected positive Sortino, got ${rm.sortino}`)
+  assert.ok(rm.calmar > 1, `expected positive Calmar, got ${rm.calmar}`)
+  assert.ok(rm.var95Pct > 0 && rm.expectedShortfallPct >= rm.var95Pct)
+  assert.equal(rm.maxDrawdownRecovered, true)
+
+  const splitRm = computeRiskMetrics({
+    startingEquity: 20000,
+    trades: [{ netPnl: 1000 }, { netPnl: -12000 }, { netPnl: 1100 }, { netPnl: 900 }, { netPnl: 800 }]
+  })
+  assert.equal(splitRm.splitFilteredCount, 1)
+})
+
+await test('fitPromptToBudget & underPolicy preserve MEM/PAT under 2 chars/token budget and recover from truncated/overflow replies', async () => {
+  assert.equal(estimateDenseTokens('12345'), 3)
+  const bigUser = [
+    'CRUDE_OIL SHORT s=85 px=81.80',
+    'PAT:DOUBLE_TOP|CONFIRMED',
+    'PLAN:SL=82.00 TP=81.20 RR=2.50x',
+    'EXTRA:' + 'X'.repeat(800),
+    'MEM:1)Avoid COUNTERTREND'
+  ].join('\n')
+  const fit = fitPromptToBudget({ system: 'Risk gate', user: bigUser, numCtx: 256, maxOutputTokens: 80 })
+  assert.equal(fit.trimmed, true)
+  assert.ok(fit.user.includes('PAT:DOUBLE_TOP|CONFIRMED'))
+  assert.ok(fit.user.includes('MEM:1)Avoid COUNTERTREND'))
+
+  const rDir = mkdtempSync(path.join(os.tmpdir(), 'ai-recovery-'))
+  const store = new Store(path.join(rDir, 'state.json'))
+  const analyst = new OllamaAnalyst({ ai: { provider: 'ollama', model: 'qwen2.5:1.5b', mode: 'VETO_ACTIVE' } }, store)
+  const origFetch = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body)
+    calls.push({ predict: body.options.num_predict, len: body.messages[1].content.length })
+    if (calls.length === 1) {
+      return { ok: true, json: async () => ({ message: { content: '{"v":' } }) } // truncated JSON -> 2x predict
+    }
+    if (calls.length === 2) {
+      return { ok: false, status: 400, text: async () => 'context length exceeded' } // shrink once
+    }
+    return { ok: true, json: async () => ({ message: { content: JSON.stringify({ v: 'A', r: 'Clean breakout aligned' }) } }) }
+  }
+  try {
+    const out = await analyst.analyzeSetup({ symbol: 'CRUDE_OIL', directionBias: 'short', compactLine: bigUser }, { evalBarTime: 't1', provider: 'ollama' })
+    assert.equal(out.status, 'OK')
+    assert.equal(out.verdict, 'APPROVE')
+    assert.equal(calls.length, 3)
+    assert.ok(calls[1].predict > calls[0].predict, 'underPolicy doubled num_predict on truncated JSON')
+    assert.ok(calls[2].len <= calls[1].len, 'underPolicy shrunk context on overflow')
+  } finally {
+    globalThis.fetch = origFetch
+    rmSync(rDir, { recursive: true, force: true })
   }
 })
 

@@ -588,7 +588,15 @@ function renderDrawer() {
   if (state.tab === 'trades') {
     const open = state.portfolio?.positions || []
     const closed = state.portfolio?.trades || []
+    const rm = state.portfolio?.riskMetrics || {}
     body.innerHTML = `
+      ${rm.samplesCount >= 4 ? `<div class="small muted mono" style="margin-bottom:8px;display:flex;gap:12px;flex-wrap:wrap">
+        <span>Sharpe: <b style="color:var(--txt)">${rm.sharpe ?? '—'}</b></span>
+        <span>Sortino: <b style="color:var(--txt)">${rm.sortino ?? '—'}</b></span>
+        <span>Calmar: <b style="color:var(--txt)">${rm.calmar ?? '—'}</b></span>
+        <span>95% VaR: <b class="amber">${rm.var95Pct != null ? `${rm.var95Pct}%` : '—'}</b></span>
+        <span>Max DD: <b class="red">${rm.maxDrawdownPct != null ? `${rm.maxDrawdownPct}%` : '—'}</b></span>
+      </div>` : ''}
       <div class="small muted" style="margin-bottom:6px">Open Positions (${open.length})</div>
       ${open.length ? `<table><thead><tr><th>Symbol</th><th>Side</th><th>Entry</th><th>SL / TP</th><th>Used</th><th>MTM</th><th></th></tr></thead><tbody>
         ${open.map((p) => `<tr>
@@ -637,7 +645,7 @@ function renderDrawer() {
             return `<div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
               <div>
                 <div><span class="badge ${p.status === 'PENDING' ? 'b-amber' : p.status === 'APPLIED' ? 'b-green' : 'b-muted'}">${esc(p.status)}</span> <b>${esc(p.symbol)}</b> · <span class="mono small">minScore=${ds.minScore} adx=${ds.minAdx} SL=${dr.stopAtrMult}x TP=${dr.takeProfitRMult}x</span></div>
-                <div class="small muted" style="margin-top:3px">OOS Base: ${inr(p.baselineOos?.netPnl)} (PF ${p.baselineOos?.profitFactor ?? '—'}) → Candidate: <b class="green">${inr(p.candidateOos?.netPnl)}</b> (PF ${p.candidateOos?.profitFactor ?? '—'}, DD ${p.candidateOos?.maxDrawdownPct ?? '—'}%, ${p.candidateOos?.tradesCount || 0} trades)</div>
+                <div class="small muted" style="margin-top:3px">OOS Base: ${inr(p.baselineOos?.netPnl)} (PF ${p.baselineOos?.profitFactor ?? '—'}) → Candidate: <b class="green">${inr(p.candidateOos?.netPnl)}</b> (PF ${p.candidateOos?.profitFactor ?? '—'}, DD ${p.candidateOos?.maxDrawdownPct ?? '—'}%, Sharpe ${p.candidateOos?.sharpe ?? '—'}, ${p.candidateOos?.tradesCount || 0} trades)</div>
                 ${p.coachNote ? `<div class="small" style="margin-top:2px">Coach: ${esc(p.coachNote)}</div>` : ''}
               </div>
               <div style="display:flex;gap:6px">
@@ -686,7 +694,7 @@ function renderDrawer() {
     const logs = [...(state.logs || [])].reverse()
     body.innerHTML = `
       ${bt ? `<div style="padding:9px 11px;border:1px solid var(--border2);border-radius:8px;margin-bottom:10px" class="small">
-        <b>Backtest (${esc(bt.symbol)}):</b> Return <span class="mono">${fmt(bt.multifactor?.returnPct)}%</span> · WinRate <span class="mono">${fmt(bt.multifactor?.winRatePct)}%</span> · Trades <span class="mono">${bt.multifactor?.trades || 0}</span>
+        <b>Backtest (${esc(bt.symbol)}):</b> Return <span class="mono">${fmt(bt.multifactor?.returnPct)}%</span> · WinRate <span class="mono">${fmt(bt.multifactor?.winRate ?? bt.multifactor?.winRatePct)}%</span> · Trades <span class="mono">${bt.multifactor?.tradesCount ?? bt.multifactor?.trades ?? 0}</span> · Sharpe <span class="mono">${bt.multifactor?.sharpe ?? '—'}</span> · Sortino <span class="mono">${bt.multifactor?.sortino ?? '—'}</span> · Calmar <span class="mono">${bt.multifactor?.calmar ?? '—'}</span> · 95% VaR <span class="mono">${bt.multifactor?.var95Pct != null ? `${bt.multifactor.var95Pct}%` : '—'}</span>
       </div>` : ''}
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
         <span class="small muted">Phoenix Push: <b class="mono">${esc(ts.collectorUrl || 'off')}</b> · 10d Traces: <b>${ts.count10d ?? traces.length}</b> ${ts.lastPushAt ? `· Last push ${esc(ts.lastPushAt.slice(11,19))}` : ''} ${ts.lastPushError ? `<span class="amber">(${esc(ts.lastPushError)})</span>` : ''}</span>
