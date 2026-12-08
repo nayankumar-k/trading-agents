@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { ema, sma, rsi, atr, adx, supertrend, stochRsi, sessionKeyLevels, resampleBars, crossedUp, crossedDown, toFiniteArray, bollinger, vwap, macd } from '../lib/ta.js'
+import { ema, sma, rsi, atr, atrPercentile, adx, supertrend, stochRsi, sessionKeyLevels, resampleBars, crossedUp, crossedDown, toFiniteArray, bollinger, vwap, macd } from '../lib/ta.js'
 import { withIndicators, analyze, evaluateSetup } from '../lib/strategy.js'
 import { parseTs, Provider, sanitizeBars, computeBarQuality } from '../lib/provider.js'
 import { inHours, parseOffsetMinutes, marketStatus, isHoliday } from '../lib/hours.js'
 import { checkStopTarget, updateTrailingStop } from '../lib/agent.js'
 import { compareBacktests } from '../lib/backtest.js'
-import { detectPatternAt, scanRecentPatterns, buildTradePlan, detectArmedSetup, detectEarlyTrigger, detectSupplyDemandZones, formatOptionHint, computeOptionPlan } from '../lib/patterns.js'
+import { detectPatternAt, scanRecentPatterns, buildTradePlan, detectArmedSetup, detectEarlyTrigger, detectSupplyDemandZones, candleAnatomy, detectMarketStructure, formatOptionHint, computeOptionPlan } from '../lib/patterns.js'
 import { NotificationHub } from '../lib/notify.js'
 
 let passed = 0
@@ -588,6 +588,30 @@ test('marketStatus computes HOLIDAY/WEEKEND/CLOSED labels and nextOpenText acros
   const sat = marketStatus(cmdHrs, [], 'GOLD', new Date('2026-12-12T06:00:00Z')) // Sat
   assert.equal(sat.label, 'WEEKEND')
   assert.equal(sat.nextOpenDate, '2026-12-14')
+})
+
+test('atrPercentile, candleAnatomy, and detectMarketStructure compute normalized structure metrics', () => {
+  const atrSeries = Array.from({ length: 30 }, (_, i) => i + 1)
+  const pct = atrPercentile(atrSeries, 100)
+  assert.equal(pct[29], 100)
+  assert.ok(pct[15] >= 90)
+
+  const an = candleAnatomy({ open: 100, high: 110, low: 98, close: 108 }, 6)
+  assert.equal(an.dir, 'G')
+  assert.equal(an.bodyPct, 67)
+  assert.equal(an.upperWickPct, 17)
+  assert.equal(an.lowerWickPct, 17)
+  assert.equal(an.closePosPct, 83)
+  assert.equal(an.rangeAtr, 2)
+
+  // Construct 2 rising swing highs & 2 rising swing lows, then break above lastSwingHigh
+  const prices = [10, 11, 12, 13, 16, 13, 12, 11, 9, 11, 13, 15, 19, 15, 13, 12, 14, 15, 17, 20]
+  const bars = prices.map((c, idx) => ({ open: c - 0.5, high: c + 0.5, low: c - 1, close: c, t: `t${idx}` }))
+  const st = detectMarketStructure(bars, 3, 3)
+  assert.equal(st.bias, 'BULLISH')
+  assert.equal(st.event, 'BREAK_UP')
+  assert.ok(st.lastSwingHigh > st.prevSwingHigh)
+  assert.ok(st.lastSwingLow > st.prevSwingLow)
 })
 
 console.log(`\n${passed} tests passed`)

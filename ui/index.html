@@ -538,12 +538,14 @@ function renderSideRail() {
       ${fd?.stage ? `<span class="badge b-violet">${esc(fd.stage)}</span>` : ''}
       <span class="badge b-blue">Quant ${dec.score ?? row?.score ?? 0}</span>
       <span class="badge b-violet">Effective ${eff}</span>
+      ${fd?.structure?.bias ? `<span class="badge ${fd.structure.bias === 'BULLISH' ? 'b-green' : fd.structure.bias === 'BEARISH' ? 'b-red' : 'b-muted'}">STR ${esc(fd.structure.bias)}${fd.structure.event && fd.structure.event !== 'NONE' ? ` · ${esc(fd.structure.event)}` : ''}</span>` : ''}
+      ${fd?.atrPctRank != null ? `<span class="badge ${fd.atrPctRank >= 85 ? 'b-amber' : 'b-muted'}">ATR% ${fd.atrPctRank}</span>` : ''}
       ${adap.tag && adap.tag !== 'NEUTRAL' ? `<span class="badge ${adap.scoreAdj >= 0 ? 'b-green' : 'b-amber'}">${esc(adap.tag)} (${adap.scoreAdj >= 0 ? '+' : ''}${adap.scoreAdj})</span>` : ''}
     </div>
     <div>${esc(ai.thesis || dec.summary || row?.summary || 'Monitoring price structure, HTF alignment, and playbook memory.')}</div>
     ${(fd?.nearestBarrier || fd?.nearestSdZone) ? `<div class="small muted" style="margin-top:5px">${fd.nearestBarrier ? `Barrier: ${esc(fd.nearestBarrier)}` : ''}${fd.nearestBarrier && fd.nearestSdZone ? ' · ' : ''}${fd.nearestSdZone ? `Zone: ${esc(fd.nearestSdZone)}` : ''}</div>` : ''}
     ${adap.reason ? `<div class="small muted" style="margin-top:4px">Memory: ${esc(adap.reason)}</div>` : ''}
-    ${ai.model && ai.status !== 'STANDBY' ? `<div class="small muted" style="margin-top:4px">Model: <span class="mono">${esc(ai.model)}</span> (${ai.latencyMs || 0}ms)</div>` : ''}
+    ${ai.model && ai.status !== 'STANDBY' ? `<div class="small muted" style="margin-top:4px">Model: <span class="mono">${esc(ai.model)}</span> (${ai.latencyMs || 0}ms)${ai.invalidation ? ` · Invalidation: <span class="mono">${esc(ai.invalidation)}</span>` : ''}</div>` : ''}
     ${checksHtml}
     ${orchStrip}
   `
