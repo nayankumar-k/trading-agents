@@ -7,6 +7,8 @@ import path from 'node:path'
 import { OllamaAnalyst } from '../lib/ai.js'
 import {
   classifyMistake,
+  computeAdaptiveEdge,
+  summarizeAiBrain,
   updatePlaybookFromTrade,
   evaluatePlaybookGuards,
   buildCompactMemoryContext,
@@ -236,6 +238,32 @@ await test('OllamaAnalyst falls back to Gemini API when Ollama is unreachable', 
     globalThis.fetch = origFetch
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+await test('computeAdaptiveEdge rewards proven edge and tightens cold streaks', async () => {
+  const winHist = [
+    { status: 'closed', symbol: 'NIFTY50', direction: 'long', pattern: 'EMA_RECLAIM', netPnl: 400, rMultipleRealized: 1.5, exitAt: '2026-12-01T05:00:00Z' },
+    { status: 'closed', symbol: 'NIFTY50', direction: 'long', pattern: 'EMA_RECLAIM', netPnl: 300, rMultipleRealized: 1.1, exitAt: '2026-12-01T06:00:00Z' },
+    { status: 'closed', symbol: 'NIFTY50', direction: 'long', pattern: 'EMA_RECLAIM', netPnl: 500, rMultipleRealized: 1.8, exitAt: '2026-12-01T07:00:00Z' }
+  ]
+  const edge = computeAdaptiveEdge({ symbol: 'NIFTY50', direction: 'long', pattern: 'EMA_RECLAIM', journalHistory: winHist })
+  assert.equal(edge.tag, 'PROVEN_EDGE')
+  assert.equal(edge.scoreAdj, 8)
+  assert.equal(edge.sizeMultiplier, 1)
+
+  const coldHist = [
+    { status: 'closed', symbol: 'BANKNIFTY', direction: 'short', pattern: 'BREAKDOWN', netPnl: -300, rMultipleRealized: -1.0, exitAt: '2026-12-01T05:00:00Z' },
+    { status: 'closed', symbol: 'BANKNIFTY', direction: 'short', pattern: 'BREAKDOWN', netPnl: -250, rMultipleRealized: -0.9, exitAt: '2026-12-01T06:00:00Z' }
+  ]
+  const cold = computeAdaptiveEdge({ symbol: 'BANKNIFTY', direction: 'short', pattern: 'BREAKDOWN', journalHistory: coldHist })
+  assert.equal(cold.tag, 'ADAPT_DEFENSE')
+  assert.equal(cold.scoreAdj, -10)
+  assert.equal(cold.sizeMultiplier, 0.5)
+
+  const brain = summarizeAiBrain({ journal: [...winHist, ...coldHist], shadows: [], playbook: [] })
+  assert.equal(brain.totalTrades, 5)
+  assert.equal(brain.wins, 3)
+  assert.equal(brain.losses, 2)
 })
 
 console.log(`\n${passed} learner tests passed`)
