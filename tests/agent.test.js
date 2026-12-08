@@ -517,5 +517,31 @@ await test('Dedicated focus locks polling to one symbol, builds focusDossier, an
   rmSync(fDir, { recursive: true, force: true })
 })
 
+await test('Commodity ROI floor allows 3x commodity scalps above minCommodityExpectedRoiPct while estimating ARMED profit', async () => {
+  const cDir = mkdtempSync(path.join(os.tmpdir(), 'trading-commroi-'))
+  const cStore = new Store(path.join(cDir, 'state.json'))
+  const cCfg = {
+    ...config,
+    wallet: { startingEquity: 100000, currency: 'INR', riskPerTradePercent: 3, maxLeverage: 3, optionMode: true },
+    risk: { ...config.risk, minExpectedRoiPct: 12, minCommodityExpectedRoiPct: 1.0, minExpectedProfitInr: 1000, stopAtrMult: 2.5, takeProfitRMult: 2.5, minStopPct: 0.25 },
+    symbols: [{ id: 'CRUDE_OIL', type: 'commodity', currency: 'INR', hours: { open: '00:00', close: '23:59', tz: '+00:00' }, holidays: [] }]
+  }
+  const cAgent = new Agent({ config: cCfg, store: cStore, provider: { getBars: async () => makeBars(30) }, telegram: null })
+  // ATR=0.07 on close=81.80 -> SL dist ~0.205, TP dist ~0.511 (~0.625% spot -> ~1.5% ROI on 3x leverage, ~₹4200 profit on ₹1L wallet)
+  await cAgent.emitEntry(cCfg.symbols[0], makeBars(30), null, { close: 81.80, atr: 0.07, direction: 'short', t: new Date().toISOString() }, new Date(), { score: 88 })
+  const pos = cStore.getPosition('CRUDE_OIL')
+  assert.ok(pos && pos.expectedProfitInr >= 1000, `expected CRUDE_OIL commodity scalp to execute with >= ₹1000 net profit, got ${pos?.expectedProfitInr}`)
+
+  cStore.setPosition('CRUDE_OIL', null)
+  const est = await cAgent._estimateArmedProfit({
+    sym: cCfg.symbols[0],
+    armed: { direction: 'short', triggerPrice: 81.80, stopLoss: 82.00, target1: 81.50, target2: 81.28 },
+    currentSpot: 81.80,
+    atr: 0.07
+  })
+  assert.ok(est && est.expectedProfitInr >= 1000 && est.expectedLossInr < 0, 'ARMED pre-alert projection must compute INR profit & SL loss')
+  rmSync(cDir, { recursive: true, force: true })
+})
+
 rmSync(dir, { recursive: true, force: true })
 console.log(`\n${passed} agent tests passed`)
