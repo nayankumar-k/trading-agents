@@ -297,6 +297,8 @@ await test('LlmTraceStore logs prompts, scrubs secrets, enforces 10-day retentio
   assert.equal(skipSpan.attributes.find((a) => a.key === 'openinference.span.kind')?.value?.stringValue, 'GUARDRAIL')
   const errSpan = allOtlp.resourceSpans[0].scopeSpans[0].spans.find((s) => s.name === 'providerError.SILVER')
   assert.equal(errSpan.status.code, 2)
+  const pb = tracer.toOtlpProtobuf(tracer.query({ days: 10 }))
+  assert.ok(Buffer.isBuffer(pb) && pb.length > 50, 'OTLP protobuf encoder must emit non-empty binary payload')
 
   // Verify OllamaAnalyst records into tracer
   const store = new Store(path.join(tDir, 'state.json'))

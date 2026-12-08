@@ -30,7 +30,7 @@ function Sync-Once {
   if ($ExportJsonlOnly) {
     $outFile = Join-Path $repoRoot "llm-traces-export.jsonl"
     Invoke-WebRequest -Uri "${base}?${qs}&format=jsonl" -OutFile $outFile -TimeoutSec 10
-    Write-Host "✅ Saved traces to $outFile" -ForegroundColor Green
+    Write-Host "[OK] Saved traces to $outFile" -ForegroundColor Green
     return
   }
 
@@ -41,15 +41,14 @@ function Sync-Once {
     return
   }
 
-  $otlp = Invoke-RestMethod -Uri "${base}?${qs}&format=otlp" -TimeoutSec 10
-  $payload = $otlp | ConvertTo-Json -Depth 12 -Compress
+  $pbBytes = (Invoke-WebRequest -Uri "${base}?${qs}&format=otlp-pb" -UseBasicParsing -TimeoutSec 15).Content
 
   try {
-    $null = Invoke-RestMethod -Uri "${PhoenixUrl}/v1/traces" -Method Post -ContentType "application/json" -Body $payload -TimeoutSec 10
+    $null = Invoke-WebRequest -Uri "${PhoenixUrl}/v1/traces" -Method Post -ContentType "application/x-protobuf" -Body $pbBytes -UseBasicParsing -TimeoutSec 10
   } catch {
-    Write-Host "❌ Could not reach Arize Phoenix at $PhoenixUrl" -ForegroundColor Red
+    Write-Host "[ERR] Could not reach Arize Phoenix at $PhoenixUrl ($($_.Exception.Message))" -ForegroundColor Red
     Write-Host "Start Phoenix on this laptop first:" -ForegroundColor Cyan
-    Write-Host "  python -m phoenix.server.main serve" -ForegroundColor White
+    Write-Host "  .\scripts\start-phoenix.ps1" -ForegroundColor White
     throw $_
   }
 
@@ -57,11 +56,11 @@ function Sync-Once {
   if ($latestTs) {
     @{ lastTs = $latestTs; syncedAt = (Get-Date).ToString("o"); project = "trading-agent" } | ConvertTo-Json | Set-Content -Path $stateFile -Encoding UTF8
   }
-  Write-Host ("[{0}] ✅ Pushed {1} trace(s) to Arize Phoenix (project: trading-agent) at {2}" -f (Get-Date -Format "HH:mm:ss"), $count, $PhoenixUrl) -ForegroundColor Green
+  Write-Host ("[{0}] [OK] Pushed {1} trace(s) to Arize Phoenix (project: trading-agent) at {2}" -f (Get-Date -Format "HH:mm:ss"), $count, $PhoenixUrl) -ForegroundColor Green
 }
 
 if ($Watch) {
-  Write-Host "👀 Watching http://${DebianIp}:${Port}/api/ai/traces -> Phoenix (project: trading-agent) every ${PollSeconds}s (Ctrl+C to stop)..." -ForegroundColor Cyan
+  Write-Host "[WATCH] Streaming http://${DebianIp}:${Port}/api/ai/traces -> Phoenix (project: trading-agent) every ${PollSeconds}s (Ctrl+C to stop)..." -ForegroundColor Cyan
   while ($true) {
     try { Sync-Once } catch { Write-Host "Sync warning: $($_.Exception.Message)" -ForegroundColor Yellow }
     Start-Sleep -Seconds $PollSeconds
