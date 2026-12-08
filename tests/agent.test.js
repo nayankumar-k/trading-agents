@@ -383,6 +383,17 @@ await test('advanced rotation blocks mediocre switches and EOD-window switches',
   // Within 30m of 15:20 IST (09:30 UTC == 15:00 IST) -> blocked even with score 92
   const nearEod = advAgent.tryRotation(advCfg.symbols[1], { direction: 'long' }, { score: 92 }, new Date('2026-12-07T09:30:00.000Z'))
   assert.equal(nearEod.rotated, false)
+
+  // Low-ROI candidate must be rejected BEFORE rotation touches held NIFTY50
+  const lowRoiCfg = {
+    ...advCfg,
+    symbols: [...advCfg.symbols, { id: 'CRUDE_LOW', type: 'commodity', currency: 'INR', hours: { open: '00:00', close: '23:59', tz: '+00:00' }, holidays: [] }],
+    risk: { ...advCfg.risk, minExpectedRoiPct: 12, takeProfitRMult: 1.0, stopAtrMult: 1.0, minStopPct: 0.5 },
+    rotation: { enabled: true, mode: 'aggressive', minScoreAdvantage: 1, minCandidateScore: 0, minHoldMinutes: 0, skipNearTargetPct: 100, skipAboveR: 99 }
+  }
+  const lowAgent = new Agent({ config: lowRoiCfg, store: advStore, provider: { getBars: async () => makeBars(30) }, telegram: null })
+  await lowAgent.emitEntry(lowRoiCfg.symbols[2], makeBars(30), null, { close: 130, atr: 1, direction: 'short', t: new Date().toISOString() }, new Date('2026-12-07T06:00:00.000Z'), { score: 95 })
+  assert.ok(advStore.getPosition('NIFTY50'), 'held NIFTY50 must NOT rotate out for a candidate failing minExpectedRoiPct')
   rmSync(advDir, { recursive: true, force: true })
 })
 

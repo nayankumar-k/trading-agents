@@ -166,14 +166,14 @@
       "holidays": []
     }
   ],
-  "interval": "5min",
-  "outputSize": 1200,
+  "interval": "1min",
+  "outputSize": 1800,
   "strategy": {
-    "name": "Sniper-Pattern-v3",
+    "name": "Sniper-Scalper-1m",
     "mode": "multifactor",
-    "signalTimeframeMin": 15,
+    "signalTimeframeMin": 1,
     "requirePattern": true,
-    "minRewardToFeeMult": 6.0,
+    "minRewardToFeeMult": 2.0,
     "fastEma": 20,
     "slowEma": 50,
     "supertrendPeriod": 10,
@@ -184,26 +184,26 @@
     "minScore": 76,
     "minAdx": 20,
     "minRsiLong": 44,
-    "maxRsiLong": 67,
-    "minRsiShort": 33,
+    "maxRsiLong": 74,
+    "minRsiShort": 28,
     "maxRsiShort": 56,
     "maxExtensionAtr": 1.8,
     "htfFilter": true,
-    "htfIntervalMin": 60,
+    "htfIntervalMin": 15,
     "requireClosedBar": true,
     "exitConfirmBars": 5
   },
   "risk": {
     "stopLossPct": 2,
     "takeProfitPct": 4,
-    "stopAtrMult": 2.2,
+    "stopAtrMult": 2.5,
     "takeProfitRMult": 2.5,
-    "minStopPct": 0.45,
+    "minStopPct": 0.25,
     "breakevenAtR": 1.0,
     "trailStartR": 1.5,
     "trailAtrMult": 1.1,
     "cooldownBarsAfterSl": 4,
-    "dailyMaxLossPct": 4,
+    "dailyMaxLossPct": 35,
     "minExpectedRoiPct": 12,
     "eodSquareOff": "15:20",
     "maxOpenPositions": 1,
@@ -240,8 +240,8 @@
     "note": "brokerFlatFee=40 (₹20 buy + ₹20 sell); exchangePct on both legs; sttPct on exit; gstPct (18%) on exchange+STT+brokerage."
   },
   "monitoring": {
-    "pollMs": 30000,
-    "fastPollMs": 15000,
+    "pollMs": 15000,
+    "fastPollMs": 10000,
     "skipOutsideHours": true
   },
   "earlyTrigger": {
