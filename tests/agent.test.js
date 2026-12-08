@@ -462,6 +462,20 @@ await test('Agent enforces minExpectedProfitInr (₹1000) and skips small-return
   const minAgent = new Agent({ config: minCfg, store: minStore, provider: { getBars: async () => makeBars(30) }, telegram: null })
   await minAgent.emitEntry(minCfg.symbols[0], makeBars(30), null, { close: 3800, atr: 10, direction: 'long', t: new Date().toISOString() }, new Date(), { score: 90 })
   assert.equal(minStore.getPositions().length, 0, 'trade with projected net profit < ₹1000 must be skipped')
+
+  // Verify larger wallet trade includes expectedProfitInr / expectedLossInr on ENTRY and bookedPnlInr on EXIT
+  const alerts = []
+  minStore.setEquity(100000)
+  minCfg.wallet.riskPerTradePercent = 3
+  const okAgent = new Agent({ config: minCfg, store: minStore, provider: { getBars: async () => makeBars(30) }, telegram: null, notify: { emit: (a) => alerts.push(a), broadcastTick: () => {} } })
+  await okAgent.emitEntry(minCfg.symbols[0], makeBars(30), null, { close: 3800, atr: 120, direction: 'short', t: new Date().toISOString() }, new Date(), { score: 90 })
+  const pos = minStore.getPosition('GOLD_SMALL')
+  assert.ok(pos && pos.expectedProfitInr >= 1000, `expected >= 1000 target profit, got ${pos?.expectedProfitInr}`)
+  const entryAlert = alerts.find((a) => a.kind === 'ENTRY')
+  assert.ok(entryAlert && entryAlert.expectedProfitInr >= 1000 && entryAlert.expectedLossInr < 0)
+  okAgent.emitExit(minCfg.symbols[0], makeBars(30), pos, { close: pos.stopLoss, t: new Date().toISOString() }, new Date(), { price: pos.stopLoss, reason: 'STOP_LOSS' })
+  const exitAlert = alerts.find((a) => a.kind === 'EXIT')
+  assert.ok(exitAlert && exitAlert.bookedPnlInr < 0 && exitAlert.headline.includes('Loss Booked'))
   rmSync(minDir, { recursive: true, force: true })
 })
 
