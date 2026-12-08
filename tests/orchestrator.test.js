@@ -211,6 +211,7 @@ await test('Orchestrator handles node timeouts, stale lag abort, and Loop 1 pree
     const { summary } = await orch.runGraph({
       graphName: 'timeout_test',
       entryNode: 'slow_node',
+      preemptLoop2: true,
       initialState: { symbol: 'NIFTY50' },
       nodes: {
         slow_node: {
