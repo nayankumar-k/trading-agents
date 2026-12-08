@@ -322,6 +322,25 @@ await test('LlmTraceStore logs prompts, scrubs secrets, enforces 10-day retentio
     assert.equal(goldTraces[0].provider, 'gemini')
     assert.ok(goldTraces[0].fallbackFrom?.includes('qwen2.5:1.5b'))
     assert.equal(goldTraces[0].promptTokens, 40)
+
+    const rich = buildMarketPacket({
+      symbol: 'NIFTY50',
+      rows: [{ close: 25950, ema20: 25940, ema50: 25900, adx: 28, rsi: 60, atr: 20, vwap: 25930 }],
+      decision: {
+        score: 84, directionBias: 'long', regime: 'TRENDING_UP', htf15mTrend: 'bullish', htf1hTrend: 'bullish',
+        detectedPattern: { pattern: 'EMA20_PULLBACK', triggerReason: 'Reclaimed EMA20' },
+        tradePlan: { stopLoss: 25910, target2: 26030 },
+        checks: [{ id: 'levels', value: 'R1 @ 25980 (1.5 ATR)' }]
+      },
+      supplyDemandZones: [{ type: 'DEMAND', low: 25920, high: 25935 }],
+      adaptive: { tag: 'PROVEN_EDGE', reason: '4/5 wins' },
+      expectedProfitInr: 3200,
+      expectedLossInr: -1200
+    })
+    assert.ok(rich.compactLine.includes('PAT:EMA20_PULLBACK|FORMING'))
+    assert.ok(rich.compactLine.includes('PLAN:SL=25910.00 TP=26030.00 RR=2.00x ExpProfit=+₹3200 Risk=₹-1200'))
+    assert.ok(rich.compactLine.includes('SD:DEMAND@25920.00-25935.00'))
+    assert.ok(rich.compactLine.includes('ADAPT:PROVEN_EDGE'))
   } finally {
     globalThis.fetch = origFetch
     rmSync(tDir, { recursive: true, force: true })

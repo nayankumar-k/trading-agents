@@ -479,5 +479,43 @@ await test('Agent enforces minExpectedProfitInr (₹1000) and skips small-return
   rmSync(minDir, { recursive: true, force: true })
 })
 
+await test('Dedicated focus locks polling to one symbol, builds focusDossier, and skips AI when no pattern formed', async () => {
+  const fDir = mkdtempSync(path.join(os.tmpdir(), 'trading-focus-'))
+  const fStore = new Store(path.join(fDir, 'state.json'))
+  const flatBars = Array.from({ length: 65 }, (_, i) => ({
+    t: new Date(Date.now() - (65 - i) * 60_000).toISOString(),
+    open: 100, high: 100.1, low: 99.9, close: 100, volume: 100, isClosed: true
+  }))
+  const fetched = []
+  let aiCalls = 0
+  const fCfg = {
+    ...config,
+    strategy: { ...config.strategy, mode: 'multifactor', requirePattern: true, minScore: 70 },
+    symbols: [
+      { id: 'SYM_A', type: 'commodity', currency: 'INR', hours: { open: '00:00', close: '23:59', tz: '+00:00' }, holidays: [] },
+      { id: 'SYM_B', type: 'commodity', currency: 'INR', hours: { open: '00:00', close: '23:59', tz: '+00:00' }, holidays: [] }
+    ]
+  }
+  const fakeAi = { mode: 'VETO_ACTIVE', model: 'qwen2.5:1.5b', analyzeSetup: async () => { aiCalls++; return { status: 'OK', verdict: 'APPROVE', thesis: 'ok' } } }
+  const fAgent = new Agent({
+    config: fCfg,
+    store: fStore,
+    ai: fakeAi,
+    provider: { getBars: async (s) => { fetched.push(s.id); return flatBars } },
+    telegram: null
+  })
+  const setRes = fAgent.setFocus('SYM_A')
+  assert.equal(setRes.ok, true)
+  assert.equal(setRes.focusSymbol, 'SYM_A')
+  await fAgent.runCycle()
+  assert.deepEqual(fetched, ['SYM_A'], 'flat non-focused SYM_B must NOT be polled while SYM_A is focused')
+  assert.equal(aiCalls, 0, 'AI must NOT be called when no pattern is formed')
+  const decA = fStore.getDecision('SYM_A')
+  assert.ok(decA?.focusDossier && decA.focusDossier.focused === true)
+  assert.equal(decA.ai?.status, 'STANDBY')
+  assert.equal(fAgent.setFocus(null).focusSymbol, null)
+  rmSync(fDir, { recursive: true, force: true })
+})
+
 rmSync(dir, { recursive: true, force: true })
 console.log(`\n${passed} agent tests passed`)

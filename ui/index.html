@@ -161,6 +161,7 @@
       <span id="nextPollText" class="muted small mono"></span>
     </div>
     <div class="controls">
+      <button id="focusPillBtn" class="btn" style="display:none" onclick="toggleFocus(null)" title="Clear dedicated focus">🎯 Focus: — ✕</button>
       <span id="aiPill" class="pill muted"><span class="dot"></span><span id="aiPillText">AI</span></span>
       <button id="aiModeBtn" class="btn" onclick="cycleAiMode()" title="Cycle AI Gate Mode">AI: VETO</button>
       <button id="dryBtn" class="btn">Auto-Execute</button>
@@ -192,6 +193,7 @@
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span id="chartSymTitle" style="font-size:15px;font-weight:800">NIFTY50</span>
             <span id="mktBadge" class="badge b-muted">—</span>
+            <button id="focusBtn" class="btn" style="padding:4px 9px;font-size:11px" onclick="toggleFocus(state.symbol)">🎯 Focus</button>
             <div class="segGroup" id="tfGroup">
               <button class="segBtn active" data-tf="1m">1m</button>
               <button class="segBtn" data-tf="5m">5m</button>
@@ -400,6 +402,19 @@ function renderHeader() {
   }
   const aiModeSel = document.getElementById('aiModeSelect')
   if (aiModeSel) aiModeSel.value = aiMode
+  const fSym = st.focusSymbol || null
+  const fpBtn = document.getElementById('focusPillBtn')
+  if (fpBtn) {
+    fpBtn.style.display = fSym ? 'inline-block' : 'none'
+    fpBtn.textContent = fSym ? `🎯 Focus: ${fSym} ✕` : ''
+    fpBtn.className = 'btn active'
+  }
+  const fBtn = document.getElementById('focusBtn')
+  if (fBtn) {
+    const isThis = Boolean(fSym && fSym === state.symbol)
+    fBtn.textContent = isThis ? '🎯 Focused (Turn OFF)' : (fSym ? `🎯 Switch Focus → ${state.symbol || ''}` : `🎯 Focus on ${state.symbol || ''}`)
+    fBtn.className = `btn ${isThis ? 'active' : ''}`
+  }
   const modSel = document.getElementById('aiModelSelect')
   if (modSel) {
     const opts = [...new Set([ai.activeModel || ai.model || 'qwen2.5:1.5b', ...(ai.models || []).map((m) => m.name), ai.geminiModel || 'gemini-3.6-flash'].filter(Boolean))]
@@ -459,8 +474,10 @@ function renderKpis() {
 
 function renderScanner() {
   const grid = document.getElementById('scannerGrid')
+  const fSym = state.status?.focusSymbol || null
   grid.innerHTML = state.scanner.map((s) => {
     const sel = s.symbol === state.symbol ? 'selected' : ''
+    const isFocused = Boolean(fSym && fSym === s.symbol)
     const isClosed = s.marketStatus !== 'open'
     const armed = !isClosed && s.armedSetup ? 'armed' : ''
     const dir = String(s.directionBias || 'neutral').toUpperCase()
@@ -469,10 +486,11 @@ function renderScanner() {
     const badgeHtml = isClosed
       ? `<span class="badge ${mktLabel === 'HOLIDAY' ? 'b-amber' : 'b-muted'}">${esc(mktLabel)}</span>`
       : `<span class="badge ${dir === 'LONG' ? 'b-green' : dir === 'SHORT' ? 'b-red' : 'b-muted'}">${dir} · ${score}</span>`
-    const posTag = s.position ? `<span class="badge b-blue">${s.position.status.toUpperCase()}</span>` : ''
-    const subLeft = isClosed ? esc(s.nextOpenText || 'Market closed') : esc(s.regime || 'WAIT')
+    const posTag = s.position ? `<span class="badge b-blue">${s.position.status.toUpperCase()}</span>` : (isFocused ? '<span class="badge b-violet">🎯 FOCUS</span>' : '')
+    const subLeft = isClosed ? esc(s.nextOpenText || 'Market closed') : esc(s.focusDossier?.stage || s.regime || 'WAIT')
+    const dim = isClosed ? 0.72 : (fSym && !isFocused ? 0.58 : 1)
     return `
-      <div class="scanCard ${sel} ${armed}" style="${isClosed ? 'opacity:0.72' : ''}" onclick="selectSymbol('${s.symbol}')">
+      <div class="scanCard ${sel} ${armed}" style="opacity:${dim};${isFocused ? 'border-color:#a78bfa' : ''}" onclick="selectSymbol('${s.symbol}')">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <strong>${esc(s.symbol)}</strong>
           ${badgeHtml}
@@ -503,17 +521,24 @@ function renderSideRail() {
   vBadge.className = `badge ${isClosed ? (mktLabel === 'HOLIDAY' ? 'b-amber' : 'b-muted') : (v === 'APPROVE' || v.startsWith('ENTER') ? 'b-green' : v === 'VETO' || v === 'BLOCKED' ? 'b-red' : v === 'CAUTION' ? 'b-amber' : 'b-muted')}`
 
   const eff = dec.effectiveScore ?? row?.effectiveScore ?? dec.score ?? row?.score ?? 0
+  const fd = dec.focusDossier || row?.focusDossier || null
+  const checksHtml = fd?.checks?.length ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:4px">
+    ${fd.checks.map((c) => `<span class="badge ${c.passed ? 'b-green' : 'b-muted'}" title="${esc(c.value)}">${c.passed ? '✓' : '○'} ${esc(c.label)}</span>`).join('')}
+  </div>` : ''
   document.getElementById('aiDecisionBody').innerHTML = isClosed
     ? `<div class="muted">Market <b>${esc(mktLabel)}</b>${nextOpenText ? ` · ${esc(nextOpenText)}` : ''}. Agent is not participating in this symbol until market opens.</div>`
     : `
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+      ${fd?.stage ? `<span class="badge b-violet">${esc(fd.stage)}</span>` : ''}
       <span class="badge b-blue">Quant ${dec.score ?? row?.score ?? 0}</span>
       <span class="badge b-violet">Effective ${eff}</span>
       ${adap.tag && adap.tag !== 'NEUTRAL' ? `<span class="badge ${adap.scoreAdj >= 0 ? 'b-green' : 'b-amber'}">${esc(adap.tag)} (${adap.scoreAdj >= 0 ? '+' : ''}${adap.scoreAdj})</span>` : ''}
     </div>
     <div>${esc(ai.thesis || dec.summary || row?.summary || 'Monitoring price structure, HTF alignment, and playbook memory.')}</div>
-    ${adap.reason ? `<div class="small muted" style="margin-top:5px">Memory: ${esc(adap.reason)}</div>` : ''}
-    ${ai.model ? `<div class="small muted" style="margin-top:4px">Model: <span class="mono">${esc(ai.model)}</span> (${ai.latencyMs || 0}ms)</div>` : ''}
+    ${(fd?.nearestBarrier || fd?.nearestSdZone) ? `<div class="small muted" style="margin-top:5px">${fd.nearestBarrier ? `Barrier: ${esc(fd.nearestBarrier)}` : ''}${fd.nearestBarrier && fd.nearestSdZone ? ' · ' : ''}${fd.nearestSdZone ? `Zone: ${esc(fd.nearestSdZone)}` : ''}</div>` : ''}
+    ${adap.reason ? `<div class="small muted" style="margin-top:4px">Memory: ${esc(adap.reason)}</div>` : ''}
+    ${ai.model && ai.status !== 'STANDBY' ? `<div class="small muted" style="margin-top:4px">Model: <span class="mono">${esc(ai.model)}</span> (${ai.latencyMs || 0}ms)</div>` : ''}
+    ${checksHtml}
   `
 
   const posCard = document.getElementById('positionCard')
@@ -755,7 +780,16 @@ async function refreshAll() {
   await loadChart()
 }
 
-window.selectSymbol = (sym) => { state.symbol = sym; renderScanner(); renderSideRail(); loadChart() }
+window.selectSymbol = (sym) => { state.symbol = sym; renderHeader(); renderScanner(); renderSideRail(); loadChart() }
+window.toggleFocus = async (sym) => {
+  const cur = state.status?.focusSymbol || null
+  const target = (sym === null || (sym && cur === sym)) ? null : sym
+  try {
+    await api('/api/agent/focus', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbol: target }) })
+    toast(target ? `Focus Locked: ${target}` : 'Focus Cleared', target ? 'Agent dedicated 100% to this symbol until turned OFF' : 'Multi-symbol scan resumed')
+    await refreshAll()
+  } catch (e) { showError(e.message) }
+}
 window.analyzeNow = async () => {
   if (!state.symbol) return
   try {
