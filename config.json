@@ -280,6 +280,28 @@
     "tokenEnv": "TELEGRAM_BOT_TOKEN",
     "pollMs": 30000
   },
+  "orchestrator": {
+    "enabled": true,
+    "nodeTimeoutMs": 35000,
+    "maxNodeLagMs": 45000,
+    "maxDriftAtr": 0.45,
+    "checkpointMaxAgeMs": 90000
+  },
+  "research": {
+    "enabled": true,
+    "autoApplyMode": "manual",
+    "intervalHours": 12,
+    "maxSymbolsPerRun": 4,
+    "trainRatio": 0.7,
+    "minTrainTrades": 10,
+    "gate": {
+      "minOosTrades": 8,
+      "minProfitFactor": 1.25,
+      "minImprovementMult": 1.15,
+      "maxDdSlackPct": 1.5,
+      "minExpectancyRetention": 0.5
+    }
+  },
   "data": {
     "twelve": {
       "provider": "twelvedata",

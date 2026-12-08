@@ -341,6 +341,7 @@ const state = {
   alerts: [],
   logs: [],
   traces: [],
+  proposals: [],
   backtest: null,
   unreadAlerts: 0
 }
@@ -522,6 +523,11 @@ function renderSideRail() {
 
   const eff = dec.effectiveScore ?? row?.effectiveScore ?? dec.score ?? row?.score ?? 0
   const fd = dec.focusDossier || row?.focusDossier || null
+  const orchSym = state.status?.orchestrator?.lastCycleBySymbol?.[state.symbol] || null
+  const orchStrip = orchSym?.steps?.length ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;align-items:center;gap:4px">
+    <span class="small muted">Loop 1:</span>
+    ${orchSym.steps.map((s) => `<span class="badge ${s.status === 'ERROR' ? 'b-red' : 'b-muted'}" title="${esc(s.summary)}">${esc(s.node.replace('_node', ''))} ${s.latencyMs}ms</span>`).join('<span class="small muted">→</span>')}
+  </div>` : ''
   const checksHtml = fd?.checks?.length ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:4px">
     ${fd.checks.map((c) => `<span class="badge ${c.passed ? 'b-green' : 'b-muted'}" title="${esc(c.value)}">${c.passed ? '✓' : '○'} ${esc(c.label)}</span>`).join('')}
   </div>` : ''
@@ -539,6 +545,7 @@ function renderSideRail() {
     ${adap.reason ? `<div class="small muted" style="margin-top:4px">Memory: ${esc(adap.reason)}</div>` : ''}
     ${ai.model && ai.status !== 'STANDBY' ? `<div class="small muted" style="margin-top:4px">Model: <span class="mono">${esc(ai.model)}</span> (${ai.latencyMs || 0}ms)</div>` : ''}
     ${checksHtml}
+    ${orchStrip}
   `
 
   const posCard = document.getElementById('positionCard')
@@ -606,9 +613,39 @@ function renderDrawer() {
   } else if (state.tab === 'brain') {
     const pb = state.playbook || { playbook: [], shadows: [], calibration: {} }
     const brain = state.status?.aiBrain || {}
+    const orch = state.status?.orchestrator || {}
+    const os = orch.stats || {}
+    const res = state.status?.research || {}
+    const props = state.proposals || []
     const rules = pb.playbook || []
     const lessons = brain.recentLessons || []
     body.innerHTML = `
+      <div style="padding:10px 12px;border:1px solid var(--border2);border-radius:8px;margin-bottom:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <b>2-Loop Agent Orchestrator</b>
+            <span class="badge ${orch.activeLoop === 'LOOP1_ACTIVE' ? 'b-green' : orch.activeLoop === 'LOOP2_RESEARCH' ? 'b-amber' : 'b-blue'}">${esc(orch.activeLoop || 'IDLE')}</span>
+            <span class="small muted mono">Cycles:${os.cyclesTotal || 0} · Standby:${os.aiSkippedStandby || 0} · AI:${os.aiInvoked || 0} · Preempts:${os.preemptions || 0}</span>
+          </div>
+          <button class="btn primary" style="padding:4px 10px;font-size:11px" onclick="runResearchNow()">${res.running ? 'Research Running...' : 'Run Walk-Forward Research'}</button>
+        </div>
+        ${props.length ? `<div style="display:flex;flex-direction:column;gap:6px">
+          ${props.slice(0, 5).map((p) => {
+            const ds = p.diff?.strategy || {}, dr = p.diff?.risk || {}
+            return `<div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+              <div>
+                <div><span class="badge ${p.status === 'PENDING' ? 'b-amber' : p.status === 'APPLIED' ? 'b-green' : 'b-muted'}">${esc(p.status)}</span> <b>${esc(p.symbol)}</b> · <span class="mono small">minScore=${ds.minScore} adx=${ds.minAdx} SL=${dr.stopAtrMult}x TP=${dr.takeProfitRMult}x</span></div>
+                <div class="small muted" style="margin-top:3px">OOS Base: ${inr(p.baselineOos?.netPnl)} (PF ${p.baselineOos?.profitFactor ?? '—'}) → Candidate: <b class="green">${inr(p.candidateOos?.netPnl)}</b> (PF ${p.candidateOos?.profitFactor ?? '—'}, DD ${p.candidateOos?.maxDrawdownPct ?? '—'}%, ${p.candidateOos?.tradesCount || 0} trades)</div>
+                ${p.coachNote ? `<div class="small" style="margin-top:2px">Coach: ${esc(p.coachNote)}</div>` : ''}
+              </div>
+              <div style="display:flex;gap:6px">
+                ${p.status === 'PENDING' ? `<button class="btn primary" style="padding:3px 9px;font-size:11px" onclick="actProposal('${esc(p.id)}','approve')">Approve</button><button class="btn" style="padding:3px 9px;font-size:11px" onclick="actProposal('${esc(p.id)}','reject')">Reject</button>` : ''}
+                ${p.status === 'APPLIED' && p.rollbackSnapshot ? `<button class="btn danger" style="padding:3px 9px;font-size:11px" onclick="actProposal('${esc(p.id)}','rollback')">Rollback</button>` : ''}
+              </div>
+            </div>`
+          }).join('')}
+        </div>` : '<div class="small muted">No out-of-sample verified strategy proposals staged yet. Runs automatically when idle or via button above.</div>'}
+      </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px">
         <div>
           <div class="small muted" style="margin-bottom:6px">Learned Playbook Rules (${rules.length})</div>
@@ -762,7 +799,12 @@ async function refreshAll() {
   if (!state.symbol && state.scanner.length) state.symbol = state.scanner[0].symbol
 
   if (state.tab === 'brain') {
-    state.playbook = await api('/api/playbook').catch(() => null)
+    const [pb, pr] = await Promise.all([
+      api('/api/playbook').catch(() => null),
+      api('/api/orchestrator/proposals').catch(() => ({ proposals: [] }))
+    ])
+    state.playbook = pb
+    state.proposals = pr.proposals || []
   } else if (state.tab === 'logs') {
     const [l, tr] = await Promise.all([
       api('/api/logs').catch(() => ({ logs: [] })),
@@ -816,6 +858,21 @@ window.closePosition = async (symbol) => {
 }
 window.deleteRule = async (id) => {
   try { await api('/api/playbook/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) }); await refreshAll() } catch (e) { showError(e.message) }
+}
+window.runResearchNow = async () => {
+  try {
+    toast('Loop 2 Started', 'Running 60-day walk-forward optimization...')
+    const r = await api('/api/orchestrator/research/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbols: state.symbol ? [state.symbol] : null }) })
+    toast('Research Complete', `${r.proposalsCount || 0} OOS-verified proposal(s) staged`)
+    await refreshAll()
+  } catch (e) { showError(e.message) }
+}
+window.actProposal = async (id, action) => {
+  try {
+    await api(`/api/orchestrator/proposals/${encodeURIComponent(id)}/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    toast('Proposal Updated', `${action.toUpperCase()} completed`)
+    await refreshAll()
+  } catch (e) { showError(e.message) }
 }
 window.runBacktest = async () => {
   if (!state.symbol) return
