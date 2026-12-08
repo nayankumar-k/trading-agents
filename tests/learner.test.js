@@ -375,6 +375,17 @@ await test('computeRiskMetrics computes Sharpe, Sortino, Calmar, 95% VaR, and fi
     trades: [{ netPnl: 1000 }, { netPnl: -12000 }, { netPnl: 1100 }, { netPnl: 900 }, { netPnl: 800 }]
   })
   assert.equal(splitRm.splitFilteredCount, 1)
+
+  const depRm = computeRiskMetrics({
+    startingEquity: 20000,
+    trades: [
+      { netPnl: 2000, equityBefore: 100000 },
+      { netPnl: -1000, equityBefore: 102000 },
+      { netPnl: 2500, equityBefore: 101000 },
+      { netPnl: 1500, equityBefore: 103500 }
+    ]
+  })
+  assert.ok(depRm.totalReturnPct < 10 && depRm.sharpe > 1, 'deposit-adjusted basis avoids skewed return %')
 })
 
 await test('fitPromptToBudget & underPolicy preserve MEM/PAT under 2 chars/token budget and recover from truncated/overflow replies', async () => {
