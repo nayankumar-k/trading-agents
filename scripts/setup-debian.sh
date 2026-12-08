@@ -9,7 +9,11 @@ fi
 if ! command -v docker >/dev/null 2>&1; then
   curl -fsSL https://get.docker.com | sh
 fi
+sudo systemctl enable --now docker
 sudo usermod -aG docker "$USER" || true
+
+echo "=== 1b. Disabling Sleep / Suspend on Debian ==="
+sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 
 echo "=== 2. Creating Bare Git Repo & App Directory ==="
 mkdir -p "$HOME/trading-agents.git" "$HOME/trading-agents/data"
