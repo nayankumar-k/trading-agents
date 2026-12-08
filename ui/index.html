@@ -313,6 +313,7 @@ const state = {
   status: null,
   scanner: [],
   portfolio: null,
+  barsData: null,
   aiStatus: null,
   playbook: null,
   journal: [],
@@ -377,25 +378,29 @@ function renderKpis() {
   const st = state.status
   const brain = st?.aiBrain || {}
   if (!p || !st) return
-  const retCls = p.totalReturnPct >= 0 ? 'green' : 'red'
-  const dayCls = p.todayRealizedPnl >= 0 ? 'green' : 'red'
-  const wr = brain.winRatePct != null ? `${brain.winRatePct}%` : '—'
+  const retPct = Number(p.returnPct ?? 0)
+  const realPnl = Number(p.realizedNetPnl ?? 0)
+  const retCls = retPct >= 0 ? 'green' : 'red'
+  const dayCls = realPnl >= 0 ? 'green' : 'red'
+  const wrVal = brain.winRatePct ?? (p.winRate != null ? Math.round(p.winRate * 10) / 10 : null)
+  const wr = wrVal != null ? `${wrVal}%` : '—'
+  const pf = brain.profitFactor ?? p.profitFactor ?? '—'
   const saved = brain.shadowStats?.netValueSavedInr ?? 0
   document.getElementById('kpiGrid').innerHTML = `
     <div class="card">
       <div class="kpiLabel">Wallet Equity</div>
       <div class="kpiVal mono">${inr(p.equity)}</div>
-      <div class="kpiSub">Today: <span class="${dayCls} mono">${inr(p.todayRealizedPnl)}</span> · Total: <span class="${retCls} mono">${p.totalReturnPct >= 0 ? '+' : ''}${fmt(p.totalReturnPct, 2)}%</span></div>
+      <div class="kpiSub">Realized: <span class="${dayCls} mono">${inr(realPnl)}</span> · Total: <span class="${retCls} mono">${retPct >= 0 ? '+' : ''}${fmt(retPct, 2)}%</span></div>
     </div>
     <div class="card">
       <div class="kpiLabel">Trade Accuracy</div>
-      <div class="kpiVal mono">${wr} <span class="small muted">(${brain.wins || 0}W / ${brain.losses || 0}L)</span></div>
-      <div class="kpiSub">PF: <span class="mono">${brain.profitFactor ?? '—'}</span> · Avg R: <span class="mono">${brain.avgR >= 0 ? '+' : ''}${brain.avgR ?? 0}R</span></div>
+      <div class="kpiVal mono">${wr} <span class="small muted">(${brain.wins ?? p.wins ?? 0}W / ${brain.losses ?? p.losses ?? 0}L)</span></div>
+      <div class="kpiSub">PF: <span class="mono">${pf}</span> · Avg R: <span class="mono">${(brain.avgR ?? 0) >= 0 ? '+' : ''}${brain.avgR ?? 0}R</span></div>
     </div>
     <div class="card">
       <div class="kpiLabel">Capital Allocation</div>
       <div class="kpiVal mono">${inr(p.remainingCash)} <span class="small muted">free</span></div>
-      <div class="kpiSub">Used: <span class="mono">${inr(p.capitalUsed)}</span> · Open Risk: <span class="mono">${inr(p.openRisk)}</span></div>
+      <div class="kpiSub">Used: <span class="mono">${inr(p.utilizedCapital)}</span> · Open Risk: <span class="mono">${inr(p.openRiskTotal)}</span></div>
     </div>
     <div class="card">
       <div class="kpiLabel">AI Brain &amp; Protection</div>
@@ -409,20 +414,20 @@ function renderScanner() {
   const grid = document.getElementById('scannerGrid')
   grid.innerHTML = state.scanner.map((s) => {
     const sel = s.symbol === state.symbol ? 'selected' : ''
-    const armed = s.decision?.armedSetup ? 'armed' : ''
-    const dir = String(s.decision?.directionBias || 'neutral').toUpperCase()
-    const score = s.decision?.effectiveScore ?? s.decision?.score ?? 0
+    const armed = s.armedSetup ? 'armed' : ''
+    const dir = String(s.directionBias || 'neutral').toUpperCase()
+    const score = s.effectiveScore ?? s.score ?? 0
     const bCls = dir === 'LONG' ? 'b-green' : dir === 'SHORT' ? 'b-red' : 'b-muted'
-    const posTag = s.position ? `<span class="badge b-blue">${s.position.status.toUpperCase()}</span>` : ''
+    const posTag = s.position ? `<span class="badge b-blue">${s.position.status.toUpperCase()}</span>` : (s.marketStatus === 'closed' ? '<span class="badge b-muted">CLOSED</span>' : '')
     return `
       <div class="scanCard ${sel} ${armed}" onclick="selectSymbol('${s.symbol}')">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <strong>${esc(s.symbol)}</strong>
           <span class="badge ${bCls}">${dir} · ${score}</span>
         </div>
-        <div class="mono" style="font-size:15px;font-weight:700;margin-top:4px">${fmt(s.price)} <span class="small muted">${esc(s.currency)}</span></div>
+        <div class="mono" style="font-size:15px;font-weight:700;margin-top:4px">${fmt(s.lastPrice)} <span class="small muted">${esc(s.currency)}</span></div>
         <div class="small muted" style="margin-top:3px;display:flex;justify-content:space-between">
-          <span>${esc(s.decision?.regime || 'WAIT')}</span>
+          <span>${esc(s.regime || 'WAIT')}</span>
           ${posTag}
         </div>
       </div>
@@ -432,30 +437,31 @@ function renderScanner() {
 
 function renderSideRail() {
   const row = state.scanner.find((s) => s.symbol === state.symbol)
-  const dec = row?.decision || {}
-  const ai = dec.ai || {}
-  const adap = dec.adaptive || {}
+  const b = state.barsData || {}
+  const dec = b.decision || row || {}
+  const ai = b.ai || {}
+  const adap = dec.adaptive || row?.adaptive || {}
   const vBadge = document.getElementById('aiVerdictBadge')
-  const v = ai.verdict || dec.verdict || 'STANDBY'
+  const v = ai.verdict || dec.verdict || row?.verdict || 'STANDBY'
   vBadge.textContent = v
   vBadge.className = `badge ${v === 'APPROVE' || v.startsWith('ENTER') ? 'b-green' : v === 'VETO' || v === 'BLOCKED' ? 'b-red' : v === 'CAUTION' ? 'b-amber' : 'b-muted'}`
 
-  const eff = dec.effectiveScore ?? dec.score ?? 0
+  const eff = dec.effectiveScore ?? row?.effectiveScore ?? dec.score ?? row?.score ?? 0
   document.getElementById('aiDecisionBody').innerHTML = `
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
-      <span class="badge b-blue">Quant ${dec.score ?? 0}</span>
+      <span class="badge b-blue">Quant ${dec.score ?? row?.score ?? 0}</span>
       <span class="badge b-violet">Effective ${eff}</span>
       ${adap.tag && adap.tag !== 'NEUTRAL' ? `<span class="badge ${adap.scoreAdj >= 0 ? 'b-green' : 'b-amber'}">${esc(adap.tag)} (${adap.scoreAdj >= 0 ? '+' : ''}${adap.scoreAdj})</span>` : ''}
     </div>
-    <div>${esc(ai.thesis || dec.summary || 'Monitoring price structure, HTF alignment, and playbook memory.')}</div>
+    <div>${esc(ai.thesis || dec.summary || row?.summary || 'Monitoring price structure, HTF alignment, and playbook memory.')}</div>
     ${adap.reason ? `<div class="small muted" style="margin-top:5px">Memory: ${esc(adap.reason)}</div>` : ''}
     ${ai.model ? `<div class="small muted" style="margin-top:4px">Model: <span class="mono">${esc(ai.model)}</span> (${ai.latencyMs || 0}ms)</div>` : ''}
   `
 
   const posCard = document.getElementById('positionCard')
-  const pos = row?.position
+  const pos = b.position || row?.position
   if (!pos) {
-    const plan = dec.tradePlan || dec.armedSetup
+    const plan = b.tradePlan || b.armedSetup || dec.tradePlan || dec.armedSetup || row?.armedSetup
     posCard.innerHTML = `
       <div class="cardHead"><h3 class="cardTitle">Active Position — ${esc(state.symbol || '')}</h3><span class="badge b-muted">FLAT</span></div>
       ${plan ? `<div class="small">Next Plan: <b>${esc((plan.direction || '').toUpperCase())}</b> · SL <span class="mono">${fmt(plan.stopLoss)}</span> · TP <span class="mono">${fmt(plan.target1 || plan.takeProfit)}</span></div>` : '<div class="small muted">No open position on this symbol.</div>'}
@@ -464,10 +470,10 @@ function renderSideRail() {
     const mtmCls = (pos.unrealizedPnl || 0) >= 0 ? 'green' : 'red'
     posCard.innerHTML = `
       <div class="cardHead">
-        <h3 class="cardTitle">${esc(pos.symbol)} · ${esc(pos.status.toUpperCase())}</h3>
-        <button class="btn danger" style="padding:3px 9px;font-size:11px" onclick="closePosition('${pos.symbol}')">Close</button>
+        <h3 class="cardTitle">${esc(pos.symbol || state.symbol)} · ${esc(pos.status.toUpperCase())}</h3>
+        <button class="btn danger" style="padding:3px 9px;font-size:11px" onclick="closePosition('${pos.symbol || state.symbol}')">Close</button>
       </div>
-      <div class="mono" style="font-size:16px;font-weight:800" class="${mtmCls}"><span class="${mtmCls}">${inr(pos.unrealizedPnl)}</span></div>
+      <div class="mono ${mtmCls}" style="font-size:16px;font-weight:800">${inr(pos.unrealizedPnl ?? 0)}</div>
       <div class="small muted" style="margin-top:5px">
         Entry <span class="mono">${fmt(pos.entryPrice)}</span> · SL <span class="mono">${fmt(pos.stopLoss)}</span> · TP <span class="mono">${fmt(pos.takeProfit)}</span>
       </div>
@@ -476,10 +482,10 @@ function renderSideRail() {
   }
 
   const strip = document.getElementById('setupStrip')
-  const plan = dec.tradePlan || dec.armedSetup
+  const plan = b.tradePlan || b.armedSetup || row?.armedSetup
   strip.innerHTML = `
-    <span>Regime: <b>${esc(dec.regime || '—')}</b> · 15m: <b>${esc(dec.htf15mTrend || '—')}</b> · 1h: <b>${esc(dec.htf1hTrend || '—')}</b></span>
-    <span>${plan?.optionHint ? `<b class="blue">${esc(plan.optionHint)}</b>` : esc(dec.summary || '')}</span>
+    <span>Regime: <b>${esc(dec.regime || row?.regime || '—')}</b> · 15m: <b>${esc(dec.htf15mTrend || row?.htf15mTrend || '—')}</b> · 1h: <b>${esc(dec.htf1hTrend || row?.htf1hTrend || '—')}</b></span>
+    <span>${plan?.optionHint ? `<b class="blue">${esc(plan.optionHint)}</b>` : esc(dec.summary || row?.summary || '')}</span>
   `
 }
 
@@ -488,8 +494,8 @@ function renderDrawer() {
   const body = document.getElementById('drawerBody')
 
   if (state.tab === 'trades') {
-    const open = state.portfolio?.openPositions || []
-    const closed = state.portfolio?.recentTrades || []
+    const open = state.portfolio?.positions || []
+    const closed = state.portfolio?.trades || []
     body.innerHTML = `
       <div class="small muted" style="margin-bottom:6px">Open Positions (${open.length})</div>
       ${open.length ? `<table><thead><tr><th>Symbol</th><th>Side</th><th>Entry</th><th>SL / TP</th><th>Used</th><th>MTM</th><th></th></tr></thead><tbody>
@@ -587,10 +593,13 @@ async function loadChart() {
   document.getElementById('chartHost').style.display = 'block'
   document.getElementById('equityHost').style.display = 'none'
   const data = await api(`/api/bars?symbol=${encodeURIComponent(state.symbol)}&tf=${encodeURIComponent(state.tf)}`)
+  state.barsData = data
+  const row = state.scanner.find((s) => s.symbol === state.symbol)
   document.getElementById('chartSymTitle').textContent = state.symbol
   const mb = document.getElementById('mktBadge')
-  mb.textContent = data.market?.open ? 'MARKET OPEN' : (data.market?.reason || 'CLOSED')
-  mb.className = `badge ${data.market?.open ? 'b-green' : 'b-muted'}`
+  const isOpen = row?.marketStatus === 'open'
+  mb.textContent = isOpen ? 'MARKET OPEN' : (row?.marketReason || 'CLOSED')
+  mb.className = `badge ${isOpen ? 'b-green' : 'b-muted'}`
 
   const host = document.getElementById('chartHost')
   if (!priceChart) {
@@ -621,14 +630,14 @@ async function loadChart() {
 
   for (const pl of priceLines) candleSeries.removePriceLine(pl)
   priceLines = []
-  const row = state.scanner.find((s) => s.symbol === state.symbol)
-  const plan = row?.position || row?.decision?.tradePlan || row?.decision?.armedSetup
+  const plan = data.position || data.tradePlan || data.armedSetup || row?.position || row?.armedSetup
   if (state.overlays.zones && plan) {
     if (Number.isFinite(Number(plan.stopLoss))) priceLines.push(candleSeries.createPriceLine({ price: Number(plan.stopLoss), color: '#ef4444', lineStyle: 2, title: 'SL' }))
     const tp = plan.takeProfit ?? plan.target1
     if (Number.isFinite(Number(tp))) priceLines.push(candleSeries.createPriceLine({ price: Number(tp), color: '#22c55e', lineStyle: 2, title: 'TP' }))
   }
   priceChart.timeScale().fitContent()
+  renderSideRail()
 }
 
 async function refreshAll() {
@@ -640,7 +649,7 @@ async function refreshAll() {
     api('/api/alerts').catch(() => ({ alerts: [] }))
   ])
   state.status = st
-  state.scanner = sc.symbols || []
+  state.scanner = sc.items || sc.symbols || []
   state.portfolio = pf
   state.aiStatus = ai
   state.alerts = al.alerts || []
