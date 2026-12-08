@@ -206,7 +206,7 @@ await test('TelegramBot persists token/chatId across reload, escapes HTML, and h
 await test('OllamaAnalyst falls back to Gemini API when Ollama is unreachable', async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'trading-ai-gem-'))
   const store = new Store(path.join(dir, 'state.json'))
-  const cfg = { ai: { baseUrl: 'http://127.0.0.1:19999', model: 'qwen3.5:4b', geminiModel: 'gemini-2.5-flash', mode: 'VETO_ACTIVE' } }
+  const cfg = { ai: { baseUrl: 'http://127.0.0.1:19999', model: 'qwen3.5:4b', geminiModel: 'gemini-3.6-flash', mode: 'VETO_ACTIVE' } }
   const analyst = new OllamaAnalyst(cfg, store)
   analyst.setConfig({ geminiApiKey: 'test-gem-key' })
 
@@ -230,7 +230,7 @@ await test('OllamaAnalyst falls back to Gemini API when Ollama is unreachable', 
     assert.equal(h.provider, 'gemini')
     const res = await analyst.analyzeSetup({ symbol: 'NIFTY50', directionBias: 'long', compactLine: 'NIFTY50 LONG s=85' }, { evalBarTime: '2026-11-27T04:00:00Z' })
     assert.equal(res.status, 'OK')
-    assert.equal(res.model, 'gemini-2.5-flash')
+    assert.equal(res.model, 'gemini-3.6-flash')
     assert.equal(res.verdict, 'APPROVE')
   } finally {
     globalThis.fetch = origFetch

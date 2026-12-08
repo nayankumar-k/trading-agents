@@ -263,7 +263,7 @@
     "provider": "ollama",
     "baseUrl": "http://127.0.0.1:11434",
     "model": "qwen3.5:4b",
-    "geminiModel": "gemini-2.5-flash",
+    "geminiModel": "gemini-3.6-flash",
     "geminiKeyEnv": "GEMINI_API_KEY",
     "mode": "VETO_ACTIVE",
     "minQuantScoreToConsult": 60,

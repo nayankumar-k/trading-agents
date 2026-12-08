@@ -1,0 +1,19 @@
+services:
+  trading-agent:
+    build: .
+    image: trading-agents:latest
+    container_name: trading-agent
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - NODE_ENV=production
+      - TZ=Asia/Kolkata
+      # Optional env overrides (or configure via UI):
+      # - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      # - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    mem_limit: 512m
