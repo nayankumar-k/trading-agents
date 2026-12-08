@@ -8,3 +8,5 @@ data/
 *.key
 id_ed25519*
 id_rsa*
+.phoenix-sync-state.json
+*.jsonl

@@ -5,6 +5,7 @@ import { mkdtempSync, existsSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { OllamaAnalyst } from '../lib/ai.js'
+import { LlmTraceStore } from '../lib/llm-trace.js'
 import {
   classifyMistake,
   computeAdaptiveEdge,
@@ -264,6 +265,54 @@ await test('computeAdaptiveEdge rewards proven edge and tightens cold streaks', 
   assert.equal(brain.totalTrades, 5)
   assert.equal(brain.wins, 3)
   assert.equal(brain.losses, 2)
+})
+
+await test('LlmTraceStore logs prompts, scrubs secrets, enforces 10-day retention, and exports OTLP spans', async () => {
+  const tDir = mkdtempSync(path.join(os.tmpdir(), 'trading-trace-'))
+  const tFile = path.join(tDir, 'llm-traces.jsonl')
+  const tracer = new LlmTraceStore(tFile, { retentionDays: 10 })
+  const oldTs = new Date(Date.now() - 11 * 24 * 60 * 60 * 1000).toISOString()
+  tracer.append({ ts: oldTs, symbol: 'NIFTY50', taskType: 'analyzeSetup', provider: 'ollama', model: 'qwen2.5:1.5b', user: 'old setup' })
+  tracer.append({
+    symbol: 'CRUDE_OIL', taskType: 'analyzeSetup', provider: 'gemini', model: 'gemini-3.6-flash',
+    user: 'https://x?key=AIzaSecretValue12345678901234567890', rawResponse: '{"v":"A","r":"Clean"}',
+    latencyMs: 420, promptTokens: 50, completionTokens: 12
+  })
+  const pruneRes = tracer.prune(10)
+  assert.equal(pruneRes.removed, 1, 'entries older than 10 days must be pruned')
+  const kept = tracer.query({ days: 10 })
+  assert.equal(kept.length, 1)
+  assert.ok(!kept[0].user.includes('AIzaSecretValue'), 'API keys must be scrubbed from traces')
+  const otlp = tracer.toOtlpExport(kept)
+  assert.equal(otlp.resourceSpans[0].scopeSpans[0].spans.length, 1)
+  assert.equal(otlp.resourceSpans[0].scopeSpans[0].spans[0].name, 'analyzeSetup.CRUDE_OIL')
+
+  // Verify OllamaAnalyst records into tracer
+  const store = new Store(path.join(tDir, 'state.json'))
+  const analyst = new OllamaAnalyst({ ai: { baseUrl: 'http://127.0.0.1:19999', model: 'qwen2.5:1.5b', geminiModel: 'gemini-3.6-flash', mode: 'VETO_ACTIVE' } }, store, tracer)
+  analyst.setConfig({ geminiApiKey: 'test-key' })
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async (u) => {
+    if (String(u).includes('19999')) throw new Error('ECONNREFUSED')
+    return {
+      ok: true,
+      json: async () => ({
+        usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 10 },
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ v: 'A', r: 'Trend aligned' }) }] } }]
+      })
+    }
+  }
+  try {
+    await analyst.analyzeSetup({ symbol: 'GOLD', directionBias: 'long', compactLine: 'GOLD LONG s=82' }, { evalBarTime: '2026-12-08T10:00:00Z' })
+    const goldTraces = tracer.query({ symbol: 'GOLD' })
+    assert.equal(goldTraces.length, 1)
+    assert.equal(goldTraces[0].provider, 'gemini')
+    assert.ok(goldTraces[0].fallbackFrom?.includes('qwen2.5:1.5b'))
+    assert.equal(goldTraces[0].promptTokens, 40)
+  } finally {
+    globalThis.fetch = origFetch
+    rmSync(tDir, { recursive: true, force: true })
+  }
 })
 
 console.log(`\n${passed} learner tests passed`)

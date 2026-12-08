@@ -2,6 +2,7 @@ import path from 'node:path'
 import { loadConfig } from './lib/config.js'
 import { Store } from './lib/store.js'
 import { Provider } from './lib/provider.js'
+import { LlmTraceStore } from './lib/llm-trace.js'
 import { OllamaAnalyst } from './lib/ai.js'
 import { NotificationHub } from './lib/notify.js'
 import { Agent } from './lib/agent.js'
@@ -10,8 +11,11 @@ import { startServer } from './lib/server.js'
 
 const config = loadConfig()
 const store = new Store(path.join(process.cwd(), 'data', 'state.json'))
+const tracer = new LlmTraceStore(path.join(process.cwd(), 'data', 'llm-traces.jsonl'), {
+  retentionDays: config.ai?.traceRetentionDays || 10
+})
 const provider = new Provider(config, store)
-const ai = new OllamaAnalyst(config, store)
+const ai = new OllamaAnalyst(config, store, tracer)
 ai.warmUp()
 const telegram = new TelegramBot({ store, config })
 const notify = new NotificationHub({ config, store, telegram })
@@ -20,7 +24,7 @@ telegram.setAgent(agent)
 
 agent.start()
 telegram.start()
-startServer({ store, config, agent, ai, notify, telegram })
+startServer({ store, config, agent, ai, notify, telegram, tracer })
 
 const shutdown = () => {
   agent.stop()
