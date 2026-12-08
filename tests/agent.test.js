@@ -1,6 +1,6 @@
 // End-to-end agent lifecycle: entry -> target hit -> charges -> wallet -> CSV ledger.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Agent } from '../lib/agent.js'
@@ -395,6 +395,58 @@ await test('advanced rotation blocks mediocre switches and EOD-window switches',
   await lowAgent.emitEntry(lowRoiCfg.symbols[2], makeBars(30), null, { close: 130, atr: 1, direction: 'short', t: new Date().toISOString() }, new Date('2026-12-07T06:00:00.000Z'), { score: 95 })
   assert.ok(advStore.getPosition('NIFTY50'), 'held NIFTY50 must NOT rotate out for a candidate failing minExpectedRoiPct')
   rmSync(advDir, { recursive: true, force: true })
+})
+
+await test('Shutdown recovery restores corrupt state.json from .bak, settles missed SL/EOD, returns wallet cash, and notifies user', async () => {
+  const recDir = mkdtempSync(path.join(os.tmpdir(), 'trading-rec-'))
+  const recFile = path.join(recDir, 'state.json')
+  const s1 = new Store(recFile)
+  s1.setEquity(10000)
+  s1.setPosition('GOLD', {
+    symbol: 'GOLD', status: 'long', entryPrice: 100, entryValue: 5000, capitalUsed: 5000, qty: 50,
+    riskAmount: 100, stopLoss: 98, takeProfit: 105, slDistance: 2, fxRate: 1,
+    entryAt: '2026-12-08T09:00:00.000Z'
+  })
+  s1.recordError('UNCAUGHT_ERR: Simulated crash before shutdown')
+  s1.data.health.lastHeartbeatAt = '2026-12-08T09:10:00.000Z'
+  s1.data.health.cleanShutdown = false
+  s1.save()
+  // Trigger a second write so state.json.bak holds the previous valid snapshot, then corrupt primary state.json
+  s1.save()
+  writeFileSync(recFile, '{corrupt json truncated mid-power-loss')
+
+  const s2 = new Store(recFile)
+  assert.equal(s2.recoveredFromBackup, true, 'must recover from .bak when primary state.json is corrupt')
+  assert.ok(s2.getPosition('GOLD'), 'open GOLD position must survive backup recovery')
+
+  const emittedAlerts = []
+  const recCfg = {
+    ...config,
+    symbols: [{ id: 'GOLD', type: 'commodity', currency: 'INR', hours: { open: '00:00', close: '23:59', tz: '+00:00' }, holidays: [] }],
+    wallet: { ...config.wallet, startingEquity: 10000 },
+    monitoring: { ...config.monitoring, outageThresholdMs: 60000 }
+  }
+  const missedBars = [
+    ...makeBars(55),
+    { t: '2026-12-08T09:05:00.000Z', open: 100, high: 100.5, low: 97.5, close: 98.2, volume: 200, isClosed: true },
+    { t: '2026-12-08T09:20:00.000Z', open: 98.2, high: 99, low: 98, close: 98.5, volume: 200, isClosed: true }
+  ]
+  const recAgent = new Agent({
+    config: recCfg,
+    store: s2,
+    provider: { getBars: async () => missedBars },
+    telegram: null,
+    notify: { emit: (a) => emittedAlerts.push(a), broadcastTick: () => {} }
+  })
+  const incident = await recAgent.reconcileOutageOnBoot(new Date('2026-12-08T09:30:00.000Z'))
+  assert.ok(incident, 'must generate recovery incident report')
+  assert.equal(incident.unplanned, true)
+  assert.equal(s2.getPositions().length, 0, 'open GOLD position must settle via OUTAGE_SL and free wallet capital')
+  assert.equal(incident.settledPositions[0].reason, 'OUTAGE_SL')
+  assert.ok(emittedAlerts.some((a) => a.kind === 'SYSTEM_RECOVERY'), 'must notify user with SYSTEM_RECOVERY alert')
+  assert.ok(incident.cause.includes('state.json') || incident.cause.includes('Simulated crash'))
+
+  rmSync(recDir, { recursive: true, force: true })
 })
 
 rmSync(dir, { recursive: true, force: true })

@@ -173,6 +173,10 @@
 
   <div class="shell">
     <div id="errorBanner"><span id="errorText" class="small"></span><button class="btn" onclick="this.parentElement.style.display='none'">Dismiss</button></div>
+    <div id="incidentBanner" style="display:none;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);border-radius:9px;padding:10px 14px;align-items:center;justify-content:space-between;gap:12px">
+      <div><b class="amber" id="incidentTitle">Recovery Report</b> <span id="incidentBody" class="small"></span></div>
+      <button class="btn" style="padding:4px 9px;font-size:11px" onclick="dismissIncident()">Dismiss</button>
+    </div>
 
     <!-- 4 Core KPI Cards -->
     <div id="kpiGrid" class="kpiGrid"></div>
@@ -371,6 +375,16 @@ function renderHeader() {
   const aiPill = document.getElementById('aiPill')
   aiPill.className = `pill ${ai.ok === false ? 'err' : 'live'}`
   document.getElementById('aiPillText').textContent = `${(ai.provider || 'AI').toUpperCase()} · ${ai.activeModel || ai.model || '—'}`
+
+  const inc = st.lastIncident
+  const incBox = document.getElementById('incidentBanner')
+  if (inc) {
+    document.getElementById('incidentTitle').textContent = inc.unplanned ? `⚠️ Unplanned Shutdown (${inc.downtimeMin || 0}m offline):` : `🔄 Recovery (${inc.downtimeMin || 0}m gap):`
+    document.getElementById('incidentBody').textContent = inc.summary || inc.cause || ''
+    incBox.style.display = 'flex'
+  } else {
+    incBox.style.display = 'none'
+  }
 }
 
 function renderKpis() {
@@ -718,6 +732,9 @@ window.runBacktest = async () => {
 }
 window.openSettings = () => document.getElementById('settingsModal').classList.add('open')
 window.closeSettings = () => document.getElementById('settingsModal').classList.remove('open')
+window.dismissIncident = async () => {
+  try { await api('/api/incident/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); document.getElementById('incidentBanner').style.display = 'none' } catch {}
+}
 window.setAiMode = async (mode) => {
   try { await api('/api/ai/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) }); toast('AI Mode Updated', mode); await refreshAll() } catch (e) { showError(e.message) }
 }

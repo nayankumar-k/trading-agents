@@ -25,13 +25,18 @@ startServer({ store, config, agent, ai, notify, telegram })
 const shutdown = () => {
   agent.stop()
   telegram.stop()
+  store.markCleanShutdown()
   process.exit(0)
 }
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
 process.on('uncaughtException', (err) => {
-  store.log(`UNCAUGHT_ERR: ${err?.stack || err?.message || err}`)
+  const msg = `UNCAUGHT_ERR: ${err?.stack || err?.message || err}`
+  store.recordError(msg)
+  store.log(msg)
 })
 process.on('unhandledRejection', (err) => {
-  store.log(`UNHANDLED_REJECTION: ${err?.stack || err?.message || err}`)
+  const msg = `UNHANDLED_REJECTION: ${err?.stack || err?.message || err}`
+  store.recordError(msg)
+  store.log(msg)
 })
