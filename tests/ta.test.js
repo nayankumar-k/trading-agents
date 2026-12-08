@@ -567,4 +567,27 @@ test('computeOptionPlan supports NIFTY_IT and FINNIFTY strike steps & lot sizes'
   assert.ok(finPlan.recommendedStrike.includes('24,200 PE'))
 })
 
+test('marketStatus computes HOLIDAY/WEEKEND/CLOSED labels and nextOpenText across chains', () => {
+  const hrs = { open: '09:15', close: '15:30', tz: '+05:30', weekendClosed: true }
+  // Pre-open Tuesday 08:30 IST -> Opens today 09:15
+  const preOpen = marketStatus(hrs, [], 'NIFTY50', new Date('2026-12-08T03:00:00Z'))
+  assert.equal(preOpen.label, 'CLOSED')
+  assert.equal(preOpen.nextOpenText, 'Opens today 09:15')
+
+  // Friday holiday (2026-12-11) -> skips Sat/Sun -> Opens Mon 09:15
+  const friHol = marketStatus(hrs, [' 2026-12-11 '], 'NIFTY50', new Date('2026-12-11T05:00:00Z'))
+  assert.equal(friHol.label, 'HOLIDAY')
+  assert.equal(friHol.isHoliday, true)
+  assert.equal(friHol.nextOpenDate, '2026-12-14')
+  assert.equal(friHol.nextOpenText, 'Opens Mon 09:15')
+
+  // 24h commodity at 23:59 IST on weekday -> still OPEN; Saturday -> WEEKEND
+  const cmdHrs = { open: '00:00', close: '23:59', tz: '+05:30', weekendClosed: true }
+  const lateNight = marketStatus(cmdHrs, [], 'GOLD', new Date('2026-12-08T18:29:00Z')) // 23:59 IST Tue
+  assert.equal(lateNight.label, 'OPEN')
+  const sat = marketStatus(cmdHrs, [], 'GOLD', new Date('2026-12-12T06:00:00Z')) // Sat
+  assert.equal(sat.label, 'WEEKEND')
+  assert.equal(sat.nextOpenDate, '2026-12-14')
+})
+
 console.log(`\n${passed} tests passed`)

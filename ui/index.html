@@ -414,20 +414,25 @@ function renderScanner() {
   const grid = document.getElementById('scannerGrid')
   grid.innerHTML = state.scanner.map((s) => {
     const sel = s.symbol === state.symbol ? 'selected' : ''
-    const armed = s.armedSetup ? 'armed' : ''
+    const isClosed = s.marketStatus !== 'open'
+    const armed = !isClosed && s.armedSetup ? 'armed' : ''
     const dir = String(s.directionBias || 'neutral').toUpperCase()
     const score = s.effectiveScore ?? s.score ?? 0
-    const bCls = dir === 'LONG' ? 'b-green' : dir === 'SHORT' ? 'b-red' : 'b-muted'
-    const posTag = s.position ? `<span class="badge b-blue">${s.position.status.toUpperCase()}</span>` : (s.marketStatus === 'closed' ? '<span class="badge b-muted">CLOSED</span>' : '')
+    const mktLabel = s.marketLabel || (s.marketReason === 'closed_holiday' ? 'HOLIDAY' : s.marketReason === 'closed_weekend' ? 'WEEKEND' : 'CLOSED')
+    const badgeHtml = isClosed
+      ? `<span class="badge ${mktLabel === 'HOLIDAY' ? 'b-amber' : 'b-muted'}">${esc(mktLabel)}</span>`
+      : `<span class="badge ${dir === 'LONG' ? 'b-green' : dir === 'SHORT' ? 'b-red' : 'b-muted'}">${dir} · ${score}</span>`
+    const posTag = s.position ? `<span class="badge b-blue">${s.position.status.toUpperCase()}</span>` : ''
+    const subLeft = isClosed ? esc(s.nextOpenText || 'Market closed') : esc(s.regime || 'WAIT')
     return `
-      <div class="scanCard ${sel} ${armed}" onclick="selectSymbol('${s.symbol}')">
+      <div class="scanCard ${sel} ${armed}" style="${isClosed ? 'opacity:0.72' : ''}" onclick="selectSymbol('${s.symbol}')">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <strong>${esc(s.symbol)}</strong>
-          <span class="badge ${bCls}">${dir} · ${score}</span>
+          ${badgeHtml}
         </div>
         <div class="mono" style="font-size:15px;font-weight:700;margin-top:4px">${fmt(s.lastPrice)} <span class="small muted">${esc(s.currency)}</span></div>
         <div class="small muted" style="margin-top:3px;display:flex;justify-content:space-between">
-          <span>${esc(s.regime || 'WAIT')}</span>
+          <span>${subLeft}</span>
           ${posTag}
         </div>
       </div>
@@ -438,16 +443,22 @@ function renderScanner() {
 function renderSideRail() {
   const row = state.scanner.find((s) => s.symbol === state.symbol)
   const b = state.barsData || {}
+  const mkt = b.market || {}
+  const isClosed = (mkt.status ? mkt.status !== 'open' : row?.marketStatus !== 'open')
+  const mktLabel = mkt.label || row?.marketLabel || 'CLOSED'
+  const nextOpenText = mkt.nextOpenText || row?.nextOpenText || ''
   const dec = b.decision || row || {}
   const ai = b.ai || {}
   const adap = dec.adaptive || row?.adaptive || {}
   const vBadge = document.getElementById('aiVerdictBadge')
-  const v = ai.verdict || dec.verdict || row?.verdict || 'STANDBY'
+  const v = isClosed ? mktLabel : (ai.verdict || dec.verdict || row?.verdict || 'STANDBY')
   vBadge.textContent = v
-  vBadge.className = `badge ${v === 'APPROVE' || v.startsWith('ENTER') ? 'b-green' : v === 'VETO' || v === 'BLOCKED' ? 'b-red' : v === 'CAUTION' ? 'b-amber' : 'b-muted'}`
+  vBadge.className = `badge ${isClosed ? (mktLabel === 'HOLIDAY' ? 'b-amber' : 'b-muted') : (v === 'APPROVE' || v.startsWith('ENTER') ? 'b-green' : v === 'VETO' || v === 'BLOCKED' ? 'b-red' : v === 'CAUTION' ? 'b-amber' : 'b-muted')}`
 
   const eff = dec.effectiveScore ?? row?.effectiveScore ?? dec.score ?? row?.score ?? 0
-  document.getElementById('aiDecisionBody').innerHTML = `
+  document.getElementById('aiDecisionBody').innerHTML = isClosed
+    ? `<div class="muted">Market <b>${esc(mktLabel)}</b>${nextOpenText ? ` · ${esc(nextOpenText)}` : ''}. Agent is not participating in this symbol until market opens.</div>`
+    : `
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
       <span class="badge b-blue">Quant ${dec.score ?? row?.score ?? 0}</span>
       <span class="badge b-violet">Effective ${eff}</span>
@@ -597,9 +608,12 @@ async function loadChart() {
   const row = state.scanner.find((s) => s.symbol === state.symbol)
   document.getElementById('chartSymTitle').textContent = state.symbol
   const mb = document.getElementById('mktBadge')
-  const isOpen = row?.marketStatus === 'open'
-  mb.textContent = isOpen ? 'MARKET OPEN' : (row?.marketReason || 'CLOSED')
-  mb.className = `badge ${isOpen ? 'b-green' : 'b-muted'}`
+  const mkt = data.market || {}
+  const isOpen = mkt.status ? mkt.status === 'open' : row?.marketStatus === 'open'
+  const mLabel = mkt.label || row?.marketLabel || 'CLOSED'
+  const nextTxt = mkt.nextOpenText || row?.nextOpenText || ''
+  mb.textContent = isOpen ? 'MARKET OPEN' : `${mLabel}${nextTxt ? ` · ${nextTxt}` : ''}`
+  mb.className = `badge ${isOpen ? 'b-green' : mLabel === 'HOLIDAY' ? 'b-amber' : 'b-muted'}`
 
   const host = document.getElementById('chartHost')
   if (!priceChart) {
