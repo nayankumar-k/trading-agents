@@ -12,7 +12,8 @@ import { startServer } from './lib/server.js'
 const config = loadConfig()
 const store = new Store(path.join(process.cwd(), 'data', 'state.json'))
 const tracer = new LlmTraceStore(path.join(process.cwd(), 'data', 'llm-traces.jsonl'), {
-  retentionDays: config.ai?.traceRetentionDays || 10
+  retentionDays: config.ai?.traceRetentionDays || 10,
+  collectorUrl: process.env.PHOENIX_COLLECTOR_ENDPOINT || store.getRuntime()?.phoenixEndpoint || config.ai?.phoenixEndpoint || ''
 })
 const provider = new Provider(config, store)
 const ai = new OllamaAnalyst(config, store, tracer)

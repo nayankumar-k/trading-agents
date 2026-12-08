@@ -1,4 +1,4 @@
-﻿param(
+param(
   [string]$DebianIp = "192.168.29.239",
   [int]$Port = 3000,
   [string]$PhoenixUrl = "http://localhost:6006",

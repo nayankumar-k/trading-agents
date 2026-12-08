@@ -265,6 +265,8 @@
     "baseUrl": "http://127.0.0.1:11434",
     "model": "qwen3.5:4b",
     "geminiModel": "gemini-3.6-flash",
+    "phoenixEndpoint": "http://192.168.29.200:6006/v1/traces",
+    "traceRetentionDays": 10,
     "geminiKeyEnv": "GEMINI_API_KEY",
     "mode": "VETO_ACTIVE",
     "minQuantScoreToConsult": 60,

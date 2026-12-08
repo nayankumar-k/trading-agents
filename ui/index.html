@@ -162,6 +162,7 @@
     </div>
     <div class="controls">
       <span id="aiPill" class="pill muted"><span class="dot"></span><span id="aiPillText">AI</span></span>
+      <button id="aiModeBtn" class="btn" onclick="cycleAiMode()" title="Cycle AI Gate Mode">AI: VETO</button>
       <button id="dryBtn" class="btn">Auto-Execute</button>
       <button id="pauseBtn" class="btn">Pause</button>
       <button id="cycleBtn" class="btn primary">Run Cycle</button>
@@ -220,12 +221,18 @@
             <span id="aiVerdictBadge" class="badge b-muted">STANDBY</span>
           </div>
           <div id="aiDecisionBody" class="small muted">Waiting for next evaluation...</div>
-          <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);display:flex;gap:6px;flex-wrap:wrap">
+          <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <select id="aiModeSelect" class="input" style="padding:4px 7px;font-size:11px" onchange="setAiMode(this.value)">
+              <option value="VETO_ACTIVE">Gate: VETO_ACTIVE</option>
+              <option value="ADVISORY">Gate: ADVISORY</option>
+              <option value="OFF">Gate: OFF</option>
+            </select>
             <select id="aiProviderSelect" class="input" style="padding:4px 7px;font-size:11px">
               <option value="auto">Auto (Ollama → Gemini)</option>
               <option value="ollama">Ollama (Local)</option>
               <option value="gemini">Gemini (Cloud)</option>
             </select>
+            <select id="aiModelSelect" class="input" style="padding:4px 7px;font-size:11px" onchange="setAiModel(this.value)"></select>
             <button class="btn primary" style="padding:4px 10px;font-size:11px" onclick="analyzeNow()">Review Setup</button>
           </div>
           <div style="margin-top:8px;display:flex;gap:6px">
@@ -295,6 +302,14 @@
           </div>
         </div>
         <div>
+          <div class="small muted" style="margin-bottom:4px">Phoenix Laptop Trace Collector (10-day retention kept on Debian)</div>
+          <div style="display:flex;gap:6px">
+            <input id="phoenixEndpointInput" class="input" placeholder="http://192.168.29.200:6006/v1/traces" style="flex:1" />
+            <button class="btn" onclick="savePhoenixEndpoint()">Save URL</button>
+            <button class="btn primary" onclick="pushTracesToPhoenix()">Push Now</button>
+          </div>
+        </div>
+        <div>
           <div class="small muted" style="margin-bottom:4px">Paper Wallet</div>
           <div style="display:flex;gap:6px">
             <input id="walletAmountInput" type="number" class="input" placeholder="Amount INR" style="flex:1" />
@@ -323,6 +338,7 @@ const state = {
   journal: [],
   alerts: [],
   logs: [],
+  traces: [],
   backtest: null,
   unreadAlerts: 0
 }
@@ -374,7 +390,24 @@ function renderHeader() {
   const ai = state.aiStatus || st.ai || {}
   const aiPill = document.getElementById('aiPill')
   aiPill.className = `pill ${ai.ok === false ? 'err' : 'live'}`
-  document.getElementById('aiPillText').textContent = `${(ai.provider || 'AI').toUpperCase()} · ${ai.activeModel || ai.model || '—'}`
+  document.getElementById('aiPillText').textContent = `${(ai.provider || 'AI').toUpperCase()} · ${ai.activeModel || ai.model || '—'}${ai.hasGeminiKey ? ' + Gemini' : ''}`
+
+  const aiMode = ai.mode || st.ai?.mode || 'VETO_ACTIVE'
+  const aiModeBtn = document.getElementById('aiModeBtn')
+  if (aiModeBtn) {
+    aiModeBtn.textContent = `AI: ${aiMode === 'VETO_ACTIVE' ? 'VETO' : aiMode}`
+    aiModeBtn.className = `btn ${aiMode === 'OFF' ? 'danger' : 'active'}`
+  }
+  const aiModeSel = document.getElementById('aiModeSelect')
+  if (aiModeSel) aiModeSel.value = aiMode
+  const modSel = document.getElementById('aiModelSelect')
+  if (modSel) {
+    const opts = [...new Set([ai.activeModel || ai.model || 'qwen2.5:1.5b', ...(ai.models || []).map((m) => m.name), ai.geminiModel || 'gemini-3.6-flash'].filter(Boolean))]
+    modSel.innerHTML = opts.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')
+    modSel.value = ai.activeModel || ai.model || opts[0]
+  }
+  const phInp = document.getElementById('phoenixEndpointInput')
+  if (phInp && !phInp.matches(':focus') && ai.tracer?.collectorUrl) phInp.value = ai.tracer.collectorUrl
 
   const inc = st.lastIncident
   const incBox = document.getElementById('incidentBanner')
@@ -584,12 +617,32 @@ function renderDrawer() {
     `).join('') : '<div class="small muted">No alerts yet.</div>'
   } else if (state.tab === 'logs') {
     const bt = state.backtest
+    const ts = state.aiStatus?.tracer || {}
+    const traces = [...(state.traces || [])].reverse()
+    const logs = [...(state.logs || [])].reverse()
     body.innerHTML = `
       ${bt ? `<div style="padding:9px 11px;border:1px solid var(--border2);border-radius:8px;margin-bottom:10px" class="small">
         <b>Backtest (${esc(bt.symbol)}):</b> Return <span class="mono">${fmt(bt.multifactor?.returnPct)}%</span> · WinRate <span class="mono">${fmt(bt.multifactor?.winRatePct)}%</span> · Trades <span class="mono">${bt.multifactor?.trades || 0}</span>
       </div>` : ''}
-      <div class="mono small" style="max-height:260px;overflow:auto;background:var(--bg);padding:10px;border-radius:8px;border:1px solid var(--border)">
-        ${state.logs.slice(0, 80).map((l) => `<div>${esc(l)}</div>`).join('') || 'No logs yet.'}
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+        <span class="small muted">Phoenix Push: <b class="mono">${esc(ts.collectorUrl || 'off')}</b> · 10d Traces: <b>${ts.count10d ?? traces.length}</b> ${ts.lastPushAt ? `· Last push ${esc(ts.lastPushAt.slice(11,19))}` : ''} ${ts.lastPushError ? `<span class="amber">(${esc(ts.lastPushError)})</span>` : ''}</span>
+        <button class="btn primary" style="padding:4px 9px;font-size:11px" onclick="pushTracesToPhoenix()">Push Traces to Laptop Phoenix</button>
+      </div>
+      <div class="small muted" style="margin-bottom:4px">Recent AI &amp; Agent Traces (${traces.length})</div>
+      <div style="max-height:200px;overflow:auto;border:1px solid var(--border);border-radius:8px;margin-bottom:10px">
+        <table><thead><tr><th>Time</th><th>Type</th><th>Symbol</th><th>Model</th><th>Summary</th></tr></thead><tbody>
+          ${traces.slice(0, 40).map((t) => `<tr>
+            <td class="mono small muted">${esc((t.ts || '').slice(11, 19))}</td>
+            <td><span class="badge ${t.status === 'ERROR' ? 'b-red' : t.taskType === 'tradeEntry' || t.taskType === 'tradeOutcome' ? 'b-green' : 'b-blue'}">${esc(t.taskType)}</span></td>
+            <td><b>${esc(t.symbol || 'SYS')}</b></td>
+            <td class="mono small">${esc(t.model || t.provider)}</td>
+            <td class="small">${esc(t.error || t.rawResponse || t.user || '')}</td>
+          </tr>`).join('') || '<tr><td colspan="5" class="muted">No traces yet.</td></tr>'}
+        </tbody></table>
+      </div>
+      <div class="small muted" style="margin-bottom:4px">Engine Logs (Newest First · ${logs.length})</div>
+      <div class="mono small" style="max-height:220px;overflow:auto;background:var(--bg);padding:10px;border-radius:8px;border:1px solid var(--border)">
+        ${logs.slice(0, 120).map((l) => `<div>${esc(l)}</div>`).join('') || 'No logs yet.'}
       </div>
     `
   }
@@ -686,8 +739,12 @@ async function refreshAll() {
   if (state.tab === 'brain') {
     state.playbook = await api('/api/playbook').catch(() => null)
   } else if (state.tab === 'logs') {
-    const l = await api('/api/logs').catch(() => ({ logs: [] }))
+    const [l, tr] = await Promise.all([
+      api('/api/logs').catch(() => ({ logs: [] })),
+      api('/api/ai/traces?days=10&limit=60').catch(() => ({ traces: [] }))
+    ])
     state.logs = l.logs || []
+    state.traces = tr.traces || []
   }
 
   renderHeader()
@@ -737,6 +794,27 @@ window.dismissIncident = async () => {
 }
 window.setAiMode = async (mode) => {
   try { await api('/api/ai/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) }); toast('AI Mode Updated', mode); await refreshAll() } catch (e) { showError(e.message) }
+}
+window.cycleAiMode = async () => {
+  const modes = ['VETO_ACTIVE', 'ADVISORY', 'OFF']
+  const cur = state.aiStatus?.mode || state.status?.ai?.mode || 'VETO_ACTIVE'
+  await window.setAiMode(modes[(modes.indexOf(cur) + 1) % modes.length])
+}
+window.setAiModel = async (val) => {
+  const isGem = String(val).startsWith('gemini-')
+  const body = isGem ? { geminiModel: val } : { model: val }
+  try { await api('/api/ai/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); toast('AI Model Updated', val); await refreshAll() } catch (e) { showError(e.message) }
+}
+window.savePhoenixEndpoint = async () => {
+  const phoenixEndpoint = document.getElementById('phoenixEndpointInput').value.trim()
+  try { await api('/api/ai/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phoenixEndpoint }) }); toast('Phoenix URL Saved', phoenixEndpoint || 'Disabled'); await refreshAll() } catch (e) { showError(e.message) }
+}
+window.pushTracesToPhoenix = async () => {
+  try {
+    const r = await api('/api/ai/traces/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ days: 10, limit: 500 }) })
+    toast('Phoenix Synced', `Pushed ${r.pushed || 0} trace(s)`)
+    await refreshAll()
+  } catch (e) { showError(`Phoenix push failed: ${e.message} (make sure start-phoenix.ps1 is running on 192.168.29.200:6006)`) }
 }
 window.saveGeminiKey = async () => {
   const geminiApiKey = document.getElementById('geminiKeyInput').value.trim()
