@@ -450,5 +450,20 @@ await test('Shutdown recovery restores corrupt state.json from .bak, settles mis
   rmSync(recDir, { recursive: true, force: true })
 })
 
+await test('Agent enforces minExpectedProfitInr (₹1000) and skips small-return setups', async () => {
+  const minDir = mkdtempSync(path.join(os.tmpdir(), 'trading-minprof-'))
+  const minStore = new Store(path.join(minDir, 'state.json'))
+  const minCfg = {
+    ...config,
+    wallet: { ...config.wallet, startingEquity: 10000, riskPerTradePercent: 2, maxLeverage: 3 },
+    risk: { ...config.risk, minExpectedRoiPct: 12, minExpectedProfitInr: 1000, stopAtrMult: 1, takeProfitRMult: 2, minStopPct: 0.5 },
+    symbols: [{ id: 'GOLD_SMALL', type: 'commodity', currency: 'INR', hours: { open: '00:00', close: '23:59', tz: '+00:00' }, holidays: [] }]
+  }
+  const minAgent = new Agent({ config: minCfg, store: minStore, provider: { getBars: async () => makeBars(30) }, telegram: null })
+  await minAgent.emitEntry(minCfg.symbols[0], makeBars(30), null, { close: 3800, atr: 10, direction: 'long', t: new Date().toISOString() }, new Date(), { score: 90 })
+  assert.equal(minStore.getPositions().length, 0, 'trade with projected net profit < ₹1000 must be skipped')
+  rmSync(minDir, { recursive: true, force: true })
+})
+
 rmSync(dir, { recursive: true, force: true })
 console.log(`\n${passed} agent tests passed`)

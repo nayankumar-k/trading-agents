@@ -191,7 +191,7 @@
     "htfFilter": true,
     "htfIntervalMin": 15,
     "requireClosedBar": true,
-    "exitConfirmBars": 5
+    "exitConfirmBars": 15
   },
   "risk": {
     "stopLossPct": 2,
@@ -205,6 +205,7 @@
     "cooldownBarsAfterSl": 4,
     "dailyMaxLossPct": 35,
     "minExpectedRoiPct": 12,
+    "minExpectedProfitInr": 1000,
     "eodSquareOff": "15:20",
     "maxOpenPositions": 1,
     "maxPortfolioRiskPercent": 8,
@@ -214,7 +215,7 @@
   "wallet": {
     "startingEquity": 20000,
     "currency": "INR",
-    "riskPerTradePercent": 2,
+    "riskPerTradePercent": 3,
     "maxLeverage": 3,
     "capitalPerTradePercent": 100,
     "optionMode": true,
