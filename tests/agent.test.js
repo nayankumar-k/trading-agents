@@ -402,6 +402,7 @@ await test('Shutdown recovery restores corrupt state.json from .bak, settles mis
   const recFile = path.join(recDir, 'state.json')
   const s1 = new Store(recFile)
   s1.setEquity(10000)
+  s1.adjustWallet({ action: 'deposit', amount: 5000, config })
   s1.setPosition('GOLD', {
     symbol: 'GOLD', status: 'long', entryPrice: 100, entryValue: 5000, capitalUsed: 5000, qty: 50,
     riskAmount: 100, stopLoss: 98, takeProfit: 105, slDistance: 2, fxRate: 1,
