@@ -614,4 +614,26 @@ test('atrPercentile, candleAnatomy, and detectMarketStructure compute normalized
   assert.ok(st.lastSwingLow > st.prevSwingLow)
 })
 
+test('evaluateSetup requires Supertrend confirmation before firing EMA_CROSS_EXIT', () => {
+  const rows = Array.from({ length: 25 }, (_, i) => ({
+    t: new Date(Date.UTC(2026, 11, 9, 4, i * 5)).toISOString(),
+    open: 25950, high: 25970, low: 25940, close: 25955,
+    ema20: 25960, ema50: 25958, supertrendDir: 1, supertrend: 25920,
+    rsi: 52, atr: 15, adx: 24, plusDi: 22, minusDi: 15, isClosed: true
+  }))
+  // Brief EMA20<EMA50 cross while Supertrend stays BULL (+1) -> HOLD_POSITION (prevent EARLY_EXIT whipsaw)
+  rows[rows.length - 1] = {
+    ...rows[rows.length - 1],
+    ema20: 25957, ema50: 25958, supertrendDir: 1
+  }
+  const pos = { status: 'long', entryPrice: 25940, entryAt: rows[0].t, stopLoss: 25900, takeProfit: 26020 }
+  const holdRes = evaluateSetup(rows, { mode: 'multifactor', fastEma: 20, slowEma: 50, htfFilter: false, exitConfirmBars: 99 }, pos, {})
+  assert.equal(holdRes.verdict, 'HOLD_POSITION')
+
+  // Once Supertrend also flips BEAR (-1) -> EMA_CROSS_EXIT fires
+  rows[rows.length - 1] = { ...rows[rows.length - 1], supertrendDir: -1 }
+  const exitRes = evaluateSetup(rows, { mode: 'multifactor', fastEma: 20, slowEma: 50, htfFilter: false, exitConfirmBars: 99 }, pos, {})
+  assert.equal(exitRes.exit?.reason, 'EMA_CROSS_EXIT')
+})
+
 console.log(`\n${passed} tests passed`)
