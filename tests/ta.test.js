@@ -305,10 +305,32 @@ test('updateTrailingStop moves to breakeven at +1R and trails at +1.5R', () => {
   const r1 = updateTrailingStop(pos, { close: 102.2, high: 102.5, low: 101.8 }, 1.2, { breakevenAtR: 1.0, trailStartR: 1.5, trailAtrMult: 1.2 })
   assert.equal(r1.updated, true)
   assert.equal(r1.position.trailStage, 'breakeven')
-  assert.ok(r1.position.stopLoss > 100)
+  assert.ok(r1.position.stopLoss >= 100.34, `expected >= 0.35% fee-covered BE, got ${r1.position.stopLoss}`)
   const r2 = updateTrailingStop(r1.position, { close: 105, high: 105.2, low: 104 }, 1.0, { breakevenAtR: 1.0, trailStartR: 1.5, trailAtrMult: 1.2 })
   assert.equal(r2.position.trailStage, 'trailing')
   assert.ok(Math.abs(r2.position.stopLoss - (105 - 1.2)) < 1e-6)
+  const disabled = updateTrailingStop(pos, { close: 105, high: 105.2, low: 104 }, 1.0, { breakevenEnabled: false, trailEnabled: false, breakevenAtR: 0.7, trailStartR: 1.15 })
+  assert.equal(disabled.updated, false)
+  assert.equal(disabled.position.stopLoss, 98)
+  assert.equal(disabled.position.trailStage, 'initial')
+})
+
+test('evaluateSetup respects allowEmaCrossExit=false for holding trends', () => {
+  const t0 = Date.UTC(2026, 10, 20, 4, 0)
+  const bars = Array.from({ length: 80 }, (_, i) => {
+    const px = i < 65 ? 100 + i * 0.4 : 126 - (i - 65) * 1.4
+    return {
+      t: new Date(t0 + i * 30 * 60_000).toISOString(),
+      open: px + 0.2, high: px + 0.8, low: px - 0.8, close: px, volume: 300, isClosed: true
+    }
+  })
+  const pos = { status: 'long', entryPrice: 120, entryAt: bars[60].t, stopLoss: 90, takeProfit: 140 }
+  const dDefault = evaluateSetup(bars, { fastEma: 10, slowEma: 25, supertrendPeriod: 7, supertrendMult: 1.5, requireClosedBar: false }, pos)
+  const dHold = evaluateSetup(bars, { fastEma: 10, slowEma: 25, supertrendPeriod: 7, supertrendMult: 1.5, requireClosedBar: false, allowEmaCrossExit: false }, pos)
+  assert.equal(dDefault.verdict, 'EXIT')
+  assert.equal(dDefault.exit.reason, 'EMA_CROSS_EXIT')
+  assert.equal(dHold.verdict, 'HOLD_POSITION')
+  assert.equal(dHold.exit, null)
 })
 
 test('compareBacktests executes cleanly on historical bars', () => {
