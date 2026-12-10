@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { OllamaAnalyst, buildMarketPacket, estimateDenseTokens, fitPromptToBudget } from '../lib/ai.js'
 import { computeRiskMetrics } from '../lib/risk-metrics.js'
-import { LlmTraceStore } from '../lib/llm-trace.js'
+import { LlmTraceStore, scrubSecrets } from '../lib/llm-trace.js'
 import {
   classifyMistake,
   computeAdaptiveEdge,
@@ -432,6 +432,149 @@ await test('fitPromptToBudget & underPolicy preserve MEM/PAT under 2 chars/token
   } finally {
     globalThis.fetch = origFetch
     rmSync(rDir, { recursive: true, force: true })
+  }
+})
+
+await test('NVIDIA NIM Hermes primary + Gemini secondary fallback + Quant fallback + secret redaction', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'ai-nim-'))
+  const store = new Store(path.join(dir, 'state.json'))
+  const analyst = new OllamaAnalyst({
+    ai: { provider: 'ollama', model: 'qwen2.5:1.5b', nvidiaModel: 'nousresearch/hermes-3-llama-3.1-405b', geminiModel: 'gemini-3.6-flash', mode: 'VETO_ACTIVE' }
+  }, store)
+
+  const summary = analyst.setConfig({ nvidiaApiKey: 'nvapi-secret-test-key-123456', geminiApiKey: 'AIzaTestGeminiKey123456789012' })
+  assert.equal(analyst.effectivePrimary, 'nvidia', 'saving NIM key auto-switches primary to NVIDIA NIM Hermes')
+  assert.equal(summary.hasNvidiaKey, true)
+  assert.equal(summary.nvidiaApiKey, undefined, 'setConfig must never echo raw NVIDIA key')
+  assert.equal(scrubSecrets('Authorization: Bearer nvapi-abc1234567890123 and AIzaTestGeminiKey123456789012'), 'Authorization: Bearer nvapi-*** and AIza***')
+  assert.equal(scrubSecrets('Bearer otherSecretToken987654'), 'Bearer ***')
+
+  const origFetch = globalThis.fetch
+  let mode = 'nim_ok'
+  globalThis.fetch = async (url, init) => {
+    const u = String(url)
+    if (u.includes('integrate.api.nvidia.com/v1/models')) {
+      return { ok: true, json: async () => ({ data: [{ id: 'nousresearch/hermes-3-llama-3.1-405b' }] }) }
+    }
+    if (u.includes('integrate.api.nvidia.com/v1/chat/completions')) {
+      assert.equal(init.headers.Authorization, 'Bearer nvapi-secret-test-key-123456')
+      if (mode === 'nim_ok') {
+        return {
+          ok: true,
+          json: async () => ({
+            model: 'nousresearch/hermes-3-llama-3.1-405b',
+            usage: { prompt_tokens: 60, completion_tokens: 18 },
+            choices: [{ message: { content: '<think>checking setup</think>\n```json\n{"v":"A","r":"Strong breakout above VWAP with volume"}\n```' } }]
+          })
+        }
+      }
+      return { ok: false, status: 429, text: async () => 'NIM rate limit exceeded' }
+    }
+    if (u.includes('generativelanguage.googleapis.com')) {
+      if (mode === 'both_fail') {
+        return { ok: false, status: 429, text: async () => 'Gemini quota exceeded' }
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          usageMetadata: { promptTokenCount: 45, candidatesTokenCount: 12 },
+          candidates: [{ content: { parts: [{ text: JSON.stringify({ v: 'C', r: 'Caution near resistance' }) }] } }]
+        })
+      }
+    }
+    throw new Error(`unexpected URL ${u}`)
+  }
+
+  try {
+    const h = await analyst.checkHealth(true)
+    assert.equal(h.ok, true)
+    assert.equal(h.provider, 'nvidia')
+    assert.equal(h.activeModel, 'nousresearch/hermes-3-llama-3.1-405b')
+
+    const res1 = await analyst.analyzeSetup({ symbol: 'NIFTY50', directionBias: 'long', compactLine: 'NIFTY50 LONG s=88' }, { evalBarTime: 't-nim-1' })
+    assert.equal(res1.status, 'OK')
+    assert.equal(res1.provider, 'nvidia')
+    assert.equal(res1.model, 'nousresearch/hermes-3-llama-3.1-405b')
+    assert.equal(res1.verdict, 'APPROVE')
+
+    mode = 'nim_fail_gem_ok'
+    const res2 = await analyst.analyzeSetup({ symbol: 'NIFTY50', directionBias: 'long', compactLine: 'NIFTY50 LONG s=88' }, { evalBarTime: 't-nim-2' })
+    assert.equal(res2.status, 'OK')
+    assert.equal(res2.verdict, 'CAUTION')
+    assert.equal(res2.model, 'gemini-3.6-flash')
+
+    mode = 'both_fail'
+    const res3 = await analyst.analyzeSetup({ symbol: 'NIFTY50', directionBias: 'long', compactLine: 'NIFTY50 LONG s=88' }, { evalBarTime: 't-nim-3' })
+    assert.equal(res3.status, 'UNAVAILABLE')
+    assert.equal(res3.verdict, 'APPROVE', 'quant_only policy falls back safely when both NIM and Gemini fail')
+  } finally {
+    globalThis.fetch = origFetch
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await test('TelegramBot routes /hermes, /ask, /ai commands and free-text chat to Hermes NIM + Gemini fallback', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tg-hermes-'))
+  const store = new Store(path.join(dir, 'state.json'))
+  const cfg = {
+    symbols: [{ id: 'GOLD', currency: 'USD', hours: { tz: '+05:30' } }, { id: 'NIFTY50', currency: 'INR', hours: { tz: '+05:30' } }],
+    strategy: { signalTimeframeMin: 15 },
+    wallet: { startingEquity: 50000, currency: 'INR' },
+    ai: { provider: 'nvidia', nvidiaModel: 'nousresearch/hermes-3-llama-3.1-405b', geminiModel: 'gemini-3.6-flash', mode: 'ADVISORY' },
+    telegram: { enabled: true }
+  }
+  store.setRuntime({ telegramToken: '123456:TESTTOKEN_ABC', telegramChatId: '998877', nvidiaApiKey: 'nvapi-tg-test-key', geminiApiKey: 'AIzaTestTgKey1234567890' })
+  const ai = new OllamaAnalyst(cfg, store)
+  const bot = new TelegramBot({ store, config: cfg, ai })
+  const sentMessages = []
+  const origFetch = globalThis.fetch
+  let forceNimFail = false
+  globalThis.fetch = async (url, init) => {
+    const u = String(url)
+    if (u.includes('api.telegram.org')) {
+      const body = JSON.parse(init.body)
+      if (u.includes('/sendMessage')) sentMessages.push(body)
+      return { ok: true, json: async () => ({ ok: true, result: { message_id: sentMessages.length } }) }
+    }
+    if (u.includes('integrate.api.nvidia.com/v1/chat/completions')) {
+      if (forceNimFail) return { ok: false, status: 503, text: async () => 'NIM busy' }
+      return {
+        ok: true,
+        json: async () => ({
+          model: 'nousresearch/hermes-3-llama-3.1-405b',
+          choices: [{ message: { content: 'GOLD trend stays bullish above support; keep stops tight.' } }]
+        })
+      }
+    }
+    if (u.includes('generativelanguage.googleapis.com')) {
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: 'NIFTY50 secondary analysis: wait for breakout confirmation.' }] } }]
+        })
+      }
+    }
+    throw new Error(`unexpected fetch ${u}`)
+  }
+
+  try {
+    await bot.handleMessage({ chat: { id: '998877' }, text: '/hermes GOLD trend check?' })
+    assert.equal(sentMessages.length, 1)
+    assert.ok(sentMessages[0].text.includes('Hermes · NIM'))
+    assert.ok(sentMessages[0].text.includes('GOLD trend stays bullish'))
+
+    forceNimFail = true
+    await bot.handleMessage({ chat: { id: '998877' }, text: 'what about NIFTY50 today?' })
+    assert.equal(sentMessages.length, 2)
+    assert.ok(sentMessages[1].text.includes('Gemini Fallback'), 'plain text chat falls back to Gemini when NIM is unavailable')
+    assert.ok(sentMessages[1].text.includes('NIFTY50'))
+
+    await bot.handleMessage({ chat: { id: '998877' }, text: '/ai veto' })
+    assert.equal(ai.mode, 'VETO_ACTIVE')
+    assert.ok(sentMessages[2].text.includes('VETO_ACTIVE'))
+  } finally {
+    globalThis.fetch = origFetch
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 

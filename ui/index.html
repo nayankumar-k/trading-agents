@@ -293,10 +293,11 @@
               <option value="ADVISORY">Gate: ADVISORY</option>
               <option value="OFF">Gate: OFF</option>
             </select>
-            <select id="aiProviderSelect" class="input" style="padding:4px 7px;font-size:11px">
-              <option value="auto">Auto (Ollama → Gemini)</option>
+            <select id="aiProviderSelect" class="input" style="padding:4px 7px;font-size:11px" onchange="setAiProvider(this.value)">
+              <option value="auto">Auto (Primary → Gemini)</option>
+              <option value="nvidia">Hermes (NVIDIA NIM)</option>
+              <option value="gemini">Gemini (Secondary)</option>
               <option value="ollama">Ollama (Local)</option>
-              <option value="gemini">Gemini (Cloud)</option>
             </select>
             <select id="aiModelSelect" class="input" style="padding:4px 7px;font-size:11px" onchange="setAiModel(this.value)"></select>
             <button class="btn primary" style="padding:4px 10px;font-size:11px" onclick="analyzeNow()">Review Setup</button>
@@ -379,11 +380,51 @@
             <button class="btn" onclick="setAiMode('OFF')">OFF</button>
           </div>
         </div>
-        <div>
-          <div class="small muted" style="margin-bottom:4px">Gemini API Key (Cloud Fallback)</div>
-          <div style="display:flex;gap:6px">
-            <input id="geminiKeyInput" type="password" class="input" placeholder="AIza..." style="flex:1" />
-            <button class="btn primary" onclick="saveGeminiKey()">Save Key</button>
+        <div style="padding:10px;border-radius:8px;background:#0b111c;border:1px solid var(--border2);display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="small" style="font-weight:700;color:#f1f5f9">AI Brain: Hermes (NVIDIA NIM) &amp; Secondary Gemini</span>
+            <span id="aiKeysStatusText" class="small mono muted"></span>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <label class="small muted">Primary AI Provider
+              <select id="aiSettingsProviderSelect" class="input" style="width:100%;margin-top:3px">
+                <option value="nvidia">Hermes · NVIDIA NIM (Primary → Gemini)</option>
+                <option value="auto">Auto (NIM if key set → Gemini)</option>
+                <option value="gemini">Gemini Only</option>
+                <option value="ollama">Ollama Local (→ Gemini)</option>
+              </select>
+            </label>
+            <label class="small muted">Cloud Timeout (seconds)
+              <input id="nvidiaTimeoutSecInput" type="number" min="10" max="120" step="5" class="input" placeholder="35" style="width:100%;margin-top:3px" />
+            </label>
+            <label class="small muted" style="grid-column:1 / -1">NVIDIA NIM API Key (Free tier via build.nvidia.com)
+              <input id="nvidiaKeyInput" type="password" class="input" placeholder="nvapi-... (leave blank to keep saved)" style="width:100%;margin-top:3px" />
+            </label>
+            <label class="small muted" style="grid-column:1 / -1">Hermes / NIM Model
+              <input id="nvidiaModelInput" list="nvidiaModelPresets" class="input" placeholder="nousresearch/hermes-3-llama-3.1-405b" style="width:100%;margin-top:3px" />
+              <datalist id="nvidiaModelPresets">
+                <option value="nousresearch/hermes-3-llama-3.1-405b"></option>
+                <option value="nousresearch/hermes-3-llama-3.1-70b"></option>
+                <option value="nousresearch/hermes-2-pro-llama-3-8b"></option>
+                <option value="meta/llama-3.3-70b-instruct"></option>
+                <option value="qwen/qwen2.5-72b-instruct"></option>
+                <option value="deepseek-ai/deepseek-r1"></option>
+              </datalist>
+            </label>
+            <label class="small muted">Secondary Gemini API Key
+              <input id="geminiKeyInput" type="password" class="input" placeholder="AIza... (blank=keep)" style="width:100%;margin-top:3px" />
+            </label>
+            <label class="small muted">Secondary Gemini Model
+              <input id="geminiModelInput" list="geminiModelPresets" class="input" placeholder="gemini-3.6-flash" style="width:100%;margin-top:3px" />
+              <datalist id="geminiModelPresets">
+                <option value="gemini-3.6-flash"></option>
+                <option value="gemini-2.5-flash"></option>
+                <option value="gemini-3.5-flash"></option>
+              </datalist>
+            </label>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn primary" onclick="saveAiCloudSettings()">Save &amp; Test AI Connection</button>
           </div>
         </div>
         <div>
@@ -550,7 +591,9 @@ function renderHeader() {
   const ai = state.aiStatus || st.ai || {}
   const aiPill = document.getElementById('aiPill')
   aiPill.className = `pill ${ai.ok === false ? 'err' : 'live'}`
-  document.getElementById('aiPillText').textContent = `${(ai.provider || 'AI').toUpperCase()} · ${ai.activeModel || ai.model || '—'}${ai.hasGeminiKey ? ' + Gemini' : ''}`
+  const provLabel = (ai.provider === 'nvidia' || ai.effectivePrimary === 'nvidia') && !ai.fallbackActive ? 'HERMES·NIM' : (ai.provider || ai.effectivePrimary || 'AI').toUpperCase()
+  const modLabel = String(ai.activeModel || ai.model || '—').split('/').pop()
+  document.getElementById('aiPillText').textContent = `${provLabel} · ${modLabel}${ai.hasGeminiKey && provLabel !== 'GEMINI' ? ' + Gemini' : ''}`
 
   const aiMode = ai.mode || st.ai?.mode || 'VETO_ACTIVE'
   const aiModeBtn = document.getElementById('aiModeBtn')
@@ -587,9 +630,14 @@ function renderHeader() {
     mSymBtn.textContent = on ? '⏹ 1m Agent: ON' : '⚡ Start 1m Agent'
     mSymBtn.className = `btn ${on ? 'active' : ''}`
   }
+  const provSel = document.getElementById('aiProviderSelect')
+  if (provSel && !provSel.matches(':focus')) {
+    provSel.value = ai.provider && ['auto', 'nvidia', 'gemini', 'ollama'].includes(ai.provider) ? ai.provider : (ai.effectivePrimary || 'auto')
+  }
   const modSel = document.getElementById('aiModelSelect')
   if (modSel) {
-    const opts = [...new Set([ai.activeModel || ai.model || 'qwen2.5:1.5b', ...(ai.models || []).map((m) => m.name), ai.geminiModel || 'gemini-3.6-flash'].filter(Boolean))]
+    const nimPresets = ai.defaultNvidiaModels || ['nousresearch/hermes-3-llama-3.1-405b', 'nousresearch/hermes-3-llama-3.1-70b', 'meta/llama-3.3-70b-instruct', 'qwen/qwen2.5-72b-instruct']
+    const opts = [...new Set([ai.activeModel || ai.model, ai.nvidiaModel, ...nimPresets, ...(ai.models || []).map((m) => m.name), ai.geminiModel || 'gemini-3.6-flash', 'gemini-2.5-flash'].filter(Boolean))]
     modSel.innerHTML = opts.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')
     modSel.value = ai.activeModel || ai.model || opts[0]
   }
@@ -1627,8 +1675,24 @@ function syncRiskSettingsModal() {
     stEl.innerHTML = `Day Guard P&amp;L: <b class="${p >= 0 ? 'green' : 'red'}">${inr(p)}</b> · Losses: ${r.todayLosses || 0}/${r.maxDailyLosses || '∞'}`
   }
 }
+function syncAiSettingsModal() {
+  const ai = state.aiStatus || state.status?.ai || {}
+  const prov = document.getElementById('aiSettingsProviderSelect')
+  if (prov && !prov.matches(':focus')) prov.value = ai.provider === 'hermes' ? 'nvidia' : (ai.effectivePrimary || ai.provider || 'nvidia')
+  const nimMod = document.getElementById('nvidiaModelInput')
+  if (nimMod && !nimMod.matches(':focus')) nimMod.value = ai.nvidiaModel || 'nousresearch/hermes-3-llama-3.1-405b'
+  const nimSec = document.getElementById('nvidiaTimeoutSecInput')
+  if (nimSec && !nimSec.matches(':focus')) nimSec.value = Math.round((Number(ai.nvidiaTimeoutMs) || 35000) / 1000)
+  const gemMod = document.getElementById('geminiModelInput')
+  if (gemMod && !gemMod.matches(':focus')) gemMod.value = ai.geminiModel || 'gemini-3.6-flash'
+  const st = document.getElementById('aiKeysStatusText')
+  if (st) {
+    st.innerHTML = `NIM: <b class="${ai.hasNvidiaKey ? 'green' : 'amber'}">${ai.hasNvidiaKey ? 'KEY SET' : 'MISSING'}</b> · Gemini: <b class="${ai.hasGeminiKey ? 'green' : 'amber'}">${ai.hasGeminiKey ? 'KEY SET' : 'MISSING'}</b>`
+  }
+}
 window.openSettings = () => {
   syncRiskSettingsModal()
+  syncAiSettingsModal()
   document.getElementById('settingsModal').classList.add('open')
 }
 window.closeSettings = () => document.getElementById('settingsModal').classList.remove('open')
@@ -1668,9 +1732,16 @@ window.cycleAiMode = async () => {
   const cur = state.aiStatus?.mode || state.status?.ai?.mode || 'VETO_ACTIVE'
   await window.setAiMode(modes[(modes.indexOf(cur) + 1) % modes.length])
 }
+window.setAiProvider = async (provider) => {
+  try {
+    await api('/api/ai/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider }) })
+    toast('AI Provider Updated', provider.toUpperCase())
+    await refreshAll()
+  } catch (e) { showError(e.message) }
+}
 window.setAiModel = async (val) => {
-  const isGem = String(val).startsWith('gemini-')
-  const body = isGem ? { geminiModel: val } : { model: val }
+  const s = String(val || '')
+  const body = s.startsWith('gemini-') ? { geminiModel: s } : (s.includes('/') ? { nvidiaModel: s, provider: 'nvidia' } : { model: s })
   try { await api('/api/ai/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); toast('AI Model Updated', val); await refreshAll() } catch (e) { showError(e.message) }
 }
 window.savePhoenixEndpoint = async () => {
@@ -1684,11 +1755,31 @@ window.pushTracesToPhoenix = async () => {
     await refreshAll()
   } catch (e) { showError(`Phoenix push failed: ${e.message} (make sure start-phoenix.ps1 is running on 192.168.29.200:6006)`) }
 }
-window.saveGeminiKey = async () => {
-  const geminiApiKey = document.getElementById('geminiKeyInput').value.trim()
-  if (!geminiApiKey) return
-  try { await api('/api/ai/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ geminiApiKey }) }); toast('Gemini Key Saved', 'Cloud fallback ready'); await refreshAll() } catch (e) { showError(e.message) }
+window.saveAiCloudSettings = async () => {
+  const provider = document.getElementById('aiSettingsProviderSelect')?.value || 'nvidia'
+  const nvidiaApiKey = document.getElementById('nvidiaKeyInput')?.value.trim()
+  const nvidiaModel = document.getElementById('nvidiaModelInput')?.value.trim()
+  const timeoutSec = Number(document.getElementById('nvidiaTimeoutSecInput')?.value)
+  const geminiApiKey = document.getElementById('geminiKeyInput')?.value.trim()
+  const geminiModel = document.getElementById('geminiModelInput')?.value.trim()
+  const payload = { provider }
+  if (nvidiaApiKey) payload.nvidiaApiKey = nvidiaApiKey
+  if (nvidiaModel) payload.nvidiaModel = nvidiaModel
+  if (timeoutSec >= 10) payload.nvidiaTimeoutMs = Math.round(timeoutSec * 1000)
+  if (geminiApiKey) payload.geminiApiKey = geminiApiKey
+  if (geminiModel) payload.geminiModel = geminiModel
+  try {
+    await api('/api/ai/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+    const health = await api('/api/ai/status?force=1')
+    state.aiStatus = health
+    if (nvidiaApiKey) document.getElementById('nvidiaKeyInput').value = ''
+    if (geminiApiKey) document.getElementById('geminiKeyInput').value = ''
+    syncAiSettingsModal()
+    toast(health.ok ? 'AI Connected' : 'AI Settings Saved', health.error || `${String(health.provider || '').toUpperCase()} · ${health.activeModel}`)
+    await refreshAll()
+  } catch (e) { showError(e.message) }
 }
+window.saveGeminiKey = window.saveAiCloudSettings
 window.saveTelegram = async () => {
   const token = document.getElementById('tgTokenInput').value.trim()
   const chatId = document.getElementById('tgChatInput').value.trim()

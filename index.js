@@ -18,7 +18,7 @@ const tracer = new LlmTraceStore(path.join(process.cwd(), 'data', 'llm-traces.js
 const provider = new Provider(config, store)
 const ai = new OllamaAnalyst(config, store, tracer)
 ai.warmUp()
-const telegram = new TelegramBot({ store, config })
+const telegram = new TelegramBot({ store, config, ai })
 const notify = new NotificationHub({ config, store, telegram })
 const agent = new Agent({ config, store, provider, telegram, ai, notify })
 telegram.setAgent(agent)
