@@ -107,8 +107,18 @@
     .agentCard.selected { border-color: var(--blue) !important; background: #101a2c; box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 8px 24px rgba(2, 132, 199, 0.16); }
     .agentCard.dragging { opacity: 0.45; transform: scale(0.98); }
     .agentCard.dragOver { border-color: #a78bfa !important; box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.35); }
-    .dragHandle { cursor: grab; color: var(--muted); font-size: 13px; padding: 0 3px; user-select: none; line-height: 1; }
-    .dragHandle:active { cursor: grabbing; }
+    .agentCard.reorderable { border-style: dashed; border-color: rgba(167, 139, 250, 0.55); cursor: grab; }
+    .cardMenuWrap { position: relative; display: inline-block; }
+    .cardMenu {
+      position: absolute; right: 0; top: 24px; z-index: 40; min-width: 158px;
+      background: #141d2e; border: 1px solid var(--border2); border-radius: 8px;
+      padding: 4px; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55); display: flex; flex-direction: column; gap: 2px;
+    }
+    .cardMenuItem {
+      background: transparent; border: none; color: var(--text); text-align: left;
+      padding: 6px 8px; border-radius: 5px; font-size: 11.5px; cursor: pointer; display: flex; align-items: center; gap: 6px;
+    }
+    .cardMenuItem:hover { background: rgba(56, 189, 248, 0.14); color: #fff; }
     .btn.disabledLook { opacity: 0.42; cursor: not-allowed; }
     .liveTickerPrice { font-size: 18px; font-weight: 800; letter-spacing: -0.01em; transition: color 0.25s ease; }
     .liveTickerPrice.tickUp { color: #4ade80; }
@@ -232,7 +242,7 @@
     <!-- Single Unified Agent & Live Markets Command Board -->
     <div class="card" id="agentBoardCard">
       <div id="agentBoardControls"></div>
-      <div id="agentBoardGrid" class="agentGrid"></div>
+      <div id="agentBoardGrid" style="display:flex;flex-direction:column;gap:12px"></div>
     </div>
 
     <!-- Shown when no running agent is selected -->
@@ -403,6 +413,8 @@ const state = {
   unreadAlerts: 0,
   agentFilter: 'all',
   agentOrder: (() => { try { return JSON.parse(localStorage.getItem('tradingAgentOrder') || '[]') } catch { return [] } })(),
+  reorderMode: false,
+  openCardMenu: null,
   draggedSymbol: null,
   prevPrices: {},
   priceFlashes: {}
@@ -639,7 +651,7 @@ function renderAgentBoard() {
           <h3 class="cardTitle" style="font-size:14.5px">⚡ Agents &amp; Live Markets Board</h3>
           <span class="badge ${ma.activeCount > 0 ? 'b-green' : 'b-muted'}">${ma.activeCount || 0} Active (1m)</span>
           ${openTradesCount > 0 ? `<span class="badge b-blue">${openTradesCount} Open Trade${openTradesCount > 1 ? 's' : ''}</span>` : ''}
-          <span class="small muted">Drag cards (⋮⋮) or use ◀/▶ to save layout · Running agent cards show chart below</span>
+          <span class="small muted">${state.reorderMode ? '🟣 Reorder Mode ON — drag cards to rearrange &amp; auto-save' : 'Open markets first · Use ⋮ on any card or ⇅ Layout to reorder'}</span>
         </div>
         <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-top:5px">
           <span class="small muted">Made From Start${ma.sessionStartedAt ? ` (${esc(ma.sessionStartedAt.slice(5, 16).replace('T', ' '))}Z)` : ''}: <b class="mono ${sessPnl >= 0 ? 'green' : 'red'}" style="font-size:14px">${sessPnl >= 0 ? '+' : ''}${inr(sessPnl)}${sessPct != null ? ` (${sessPct >= 0 ? '+' : ''}${fmt(sessPct, 2)}%)` : ''}</b></span>
@@ -672,6 +684,7 @@ function renderAgentBoard() {
         <button class="btn primary" style="padding:4px 10px;font-size:11px" onclick="bulkMomoAgents('start_all')">▶ Start All Open</button>
         <button class="btn danger" style="padding:4px 10px;font-size:11px" onclick="bulkMomoAgents('stop_all')">⏹ Stop All</button>
         <button class="btn" style="padding:4px 9px;font-size:11px" onclick="resetMomoSessionPnl()" title="Reset Made-From-Start P&L">↺ Reset P&amp;L</button>
+        <button class="btn ${state.reorderMode ? 'active' : ''}" style="padding:4px 9px;font-size:11px" onclick="toggleReorderMode()" title="Enable drag-and-drop card reordering">${state.reorderMode ? '✓ Done Layout' : '⇅ Layout'}</button>
         ${(state.agentOrder || []).length ? `<button class="btn" style="padding:4px 9px;font-size:11px" onclick="resetAgentLayout()" title="Restore default card order">↺ Order</button>` : ''}
       </div>
     </div>
@@ -683,7 +696,11 @@ function renderAgentBoard() {
     return
   }
 
-  gridEl.innerHTML = filtered.map((a) => {
+  const isCardOpen = (a) => (a.marketStatus || scanMap.get(a.symbol)?.marketStatus || 'closed') === 'open' || Boolean(a.openPosition || posMap.has(a.symbol))
+  const openCards = filtered.filter((a) => isCardOpen(a))
+  const closedCards = filtered.filter((a) => !isCardOpen(a))
+
+  const renderCardHtml = (a) => {
     const s = scanMap.get(a.symbol) || {}
     const pfPos = posMap.get(a.symbol) || null
     const openPos = a.openPosition ? { ...(pfPos || {}), ...a.openPosition } : pfPos
@@ -711,22 +728,18 @@ function renderAgentBoard() {
     const tsCls = ts.startsWith('EXECUTED') || ts.startsWith('HOLDING') ? 'b-green' : ts === 'AI_VETO' || ts.startsWith('SKIPPED') ? 'b-amber' : 'b-muted'
     const armed = isOpen && (phase === 'IGNITION' || phase === 'PRE_MOMENTUM' || s.armedSetup)
     const closedReason = mktLabel === 'HOLIDAY' ? 'Exchange Holiday' : mktLabel === 'WEEKEND' ? 'Weekend Closed' : 'Outside Working Hours'
+    const menuOpen = state.openCardMenu === a.symbol
     const dim = !isOpen && !isSelected && !openPos ? 0.84 : 1
 
     return `
-      <div class="agentCard ${isSelected && canShowChart ? 'selected' : ''} ${armed ? 'armed' : ''} ${a.enabled ? 'activeAgent' : ''}"
+      <div class="agentCard ${isSelected && canShowChart ? 'selected' : ''} ${armed ? 'armed' : ''} ${a.enabled ? 'activeAgent' : ''} ${state.reorderMode ? 'reorderable' : ''}"
            style="opacity:${dim}"
-           draggable="true"
+           draggable="${state.reorderMode ? 'true' : 'false'}"
            data-symbol="${esc(a.symbol)}"
-           ondragstart="onAgentDragStart(event, '${a.symbol}')"
-           ondragover="onAgentDragOver(event)"
-           ondragleave="onAgentDragLeave(event)"
-           ondrop="onAgentDrop(event, '${a.symbol}')"
-           ondragend="onAgentDragEnd(event)"
+           ${state.reorderMode ? `ondragstart="onAgentDragStart(event, '${a.symbol}')" ondragover="onAgentDragOver(event)" ondragleave="onAgentDragLeave(event)" ondrop="onAgentDrop(event, '${a.symbol}')" ondragend="onAgentDragEnd(event)"` : ''}
            onclick="selectSymbol('${a.symbol}')">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-            <span class="dragHandle" title="Drag card to reorder & save layout" onclick="event.stopPropagation()">⋮⋮</span>
             <strong style="font-size:14px">${esc(a.symbol)}</strong>
             <span class="badge ${isOpen ? 'b-green' : mktLabel === 'HOLIDAY' ? 'b-amber' : 'b-muted'}">${isOpen ? 'OPEN' : `🔒 ${esc(mktLabel)}`}</span>
             <span class="badge ${a.enabled ? 'b-green' : 'b-muted'}">${a.enabled ? '1m ON' : 'OFF'}</span>
@@ -734,13 +747,20 @@ function renderAgentBoard() {
             ${a.running ? '<span class="badge b-blue">SCANNING…</span>' : ''}
             ${isSelected && canShowChart ? '<span class="badge b-blue">📊 CHART</span>' : ''}
           </div>
-          <div style="display:flex;gap:3px;flex-wrap:wrap" onclick="event.stopPropagation()">
-            <button class="btn" style="padding:2px 5px;font-size:10px" onclick="moveAgentStep('${a.symbol}', -1)" title="Move left">◀</button>
-            <button class="btn" style="padding:2px 5px;font-size:10px" onclick="moveAgentStep('${a.symbol}', 1)" title="Move right">▶</button>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center" onclick="event.stopPropagation()">
             <button class="btn ${a.autoTrade ? 'active' : ''}" style="padding:2px 7px;font-size:10.5px" onclick="toggleMomoAutoTrade('${a.symbol}', ${!a.autoTrade})" title="Auto-execute on AI confirm or Quant 100%">${a.autoTrade ? '🤖 Auto' : '🔔 Alert'}</button>
             <button class="btn ${!isOpen && !a.enabled ? 'disabledLook' : (a.enabled ? 'danger' : 'primary')}" style="padding:2px 8px;font-size:10.5px" onclick="toggleMomoAgent('${a.symbol}')" title="${!isOpen && !a.enabled ? `Market ${mktLabel}: do not start outside working hours / holidays` : 'Start or stop 1m agent'}">${a.enabled ? '⏹ Stop' : (isOpen ? '▶ 1m' : '🔒 Closed')}</button>
             <button class="btn ${!isOpen ? 'disabledLook' : ''}" style="padding:2px 7px;font-size:10.5px" onclick="runMomoNow('${a.symbol}')" title="${isOpen ? 'Run immediate 1m scan' : `${closedReason} — scanning disabled`}">⚡</button>
-            <button class="btn ${isFocused ? 'active' : ''}" style="padding:2px 6px;font-size:10.5px" onclick="toggleFocus('${a.symbol}')" title="Lock dedicated focus">🎯</button>
+            <div class="cardMenuWrap">
+              <button class="btn" style="padding:2px 7px;font-size:12px;line-height:1" onclick="toggleCardMenu('${a.symbol}')" title="More actions &amp; move layout">⋮</button>
+              ${menuOpen ? `<div class="cardMenu">
+                <button class="cardMenuItem" onclick="moveAgentToTop('${a.symbol}')">⬆ Move First</button>
+                <button class="cardMenuItem" onclick="moveAgentStep('${a.symbol}', -1)">⬅ Move Earlier</button>
+                <button class="cardMenuItem" onclick="moveAgentStep('${a.symbol}', 1)">➡ Move Later</button>
+                <button class="cardMenuItem" onclick="toggleReorderMode();state.openCardMenu=null">⇅ ${state.reorderMode ? 'Done Reordering' : 'Drag-Reorder Mode'}</button>
+                <button class="cardMenuItem" onclick="toggleFocus('${a.symbol}');state.openCardMenu=null">🎯 ${isFocused ? 'Release Focus' : 'Lock Focus'}</button>
+              </div>` : ''}
+            </div>
           </div>
         </div>
 
@@ -793,7 +813,30 @@ function renderAgentBoard() {
         ${a.lastError ? `<div class="small red">Err: ${esc(a.lastError)}</div>` : ''}
       </div>
     `
-  }).join('')
+  }
+
+  const sections = []
+  if (openCards.length) {
+    sections.push(`
+      <div>
+        <div class="small" style="margin-bottom:6px;display:flex;align-items:center;gap:6px;font-weight:700;color:#86efac">
+          <span class="livePulse"></span> Open Markets (${openCards.length})
+        </div>
+        <div class="agentGrid">${openCards.map(renderCardHtml).join('')}</div>
+      </div>
+    `)
+  }
+  if (closedCards.length) {
+    sections.push(`
+      <div>
+        <div class="small muted" style="margin-bottom:6px;display:flex;align-items:center;gap:6px;font-weight:700">
+          🔒 Closed / Holidays (${closedCards.length})
+        </div>
+        <div class="agentGrid">${closedCards.map(renderCardHtml).join('')}</div>
+      </div>
+    `)
+  }
+  gridEl.innerHTML = sections.join('')
 }
 
 function renderTradeGaugeHtml(pos, { compact = false } = {}) {
@@ -1302,15 +1345,50 @@ window.resetAgentLayout = async () => {
     toast('Layout Reset', 'Restored default agent order')
   } catch (e) { showError(e.message) }
 }
+window.toggleCardMenu = (sym) => {
+  state.openCardMenu = state.openCardMenu === sym ? null : sym
+  renderAgentBoard()
+}
+window.toggleReorderMode = () => {
+  state.reorderMode = !state.reorderMode
+  state.openCardMenu = null
+  renderAgentBoard()
+  toast(state.reorderMode ? 'Reorder Mode ON' : 'Layout Locked', state.reorderMode ? 'Drag any card to rearrange & auto-save' : 'Cards locked cleanly')
+}
+function getVisualSymbolOrder() {
+  const maItems = getOrderedAgents(state.status?.momentumAgents?.items || [])
+  const scanMap = new Map((state.scanner || []).map((s) => [s.symbol, s]))
+  const posSet = new Set((state.portfolio?.positions || []).map((p) => p.symbol))
+  const isOpenFn = (a) => (a.marketStatus || scanMap.get(a.symbol)?.marketStatus || 'closed') === 'open' || Boolean(a.openPosition || posSet.has(a.symbol))
+  return [...maItems.filter(isOpenFn), ...maItems.filter((a) => !isOpenFn(a))].map((a) => a.symbol)
+}
+window.moveAgentToTop = async (sym) => {
+  state.openCardMenu = null
+  const ordered = getVisualSymbolOrder()
+  const idx = ordered.indexOf(sym)
+  if (idx <= 0) return
+  ordered.splice(idx, 1)
+  ordered.unshift(sym)
+  await persistAgentOrder(ordered)
+  toast('Layout Saved', `Moved ${sym} first`)
+}
 window.moveAgentStep = async (sym, delta) => {
-  const ordered = getOrderedAgents(state.status?.momentumAgents?.items || []).map((a) => a.symbol)
+  state.openCardMenu = null
+  const ordered = getVisualSymbolOrder()
   const idx = ordered.indexOf(sym)
   const nextIdx = idx + delta
   if (idx < 0 || nextIdx < 0 || nextIdx >= ordered.length) return
   ordered.splice(idx, 1)
   ordered.splice(nextIdx, 0, sym)
   await persistAgentOrder(ordered)
+  toast('Layout Saved', `Moved ${sym}`)
 }
+document.addEventListener('click', (e) => {
+  if (state.openCardMenu && !e.target.closest('.cardMenuWrap')) {
+    state.openCardMenu = null
+    renderAgentBoard()
+  }
+})
 window.onAgentDragStart = (ev, sym) => {
   state.draggedSymbol = sym
   ev.dataTransfer.effectAllowed = 'move'
@@ -1330,7 +1408,7 @@ window.onAgentDrop = async (ev, targetSym) => {
   const fromSym = state.draggedSymbol
   state.draggedSymbol = null
   if (!fromSym || fromSym === targetSym) return
-  const ordered = getOrderedAgents(state.status?.momentumAgents?.items || []).map((a) => a.symbol)
+  const ordered = getVisualSymbolOrder()
   const fromIdx = ordered.indexOf(fromSym)
   const toIdx = ordered.indexOf(targetSym)
   if (fromIdx < 0 || toIdx < 0) return
