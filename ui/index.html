@@ -142,6 +142,41 @@
     #toastStack { position: fixed; right: 16px; bottom: 16px; z-index: 70; display: flex; flex-direction: column; gap: 8px; max-width: 340px; }
     .toast { background: var(--panel2); border: 1px solid var(--border2); border-left: 3px solid var(--blue); border-radius: 8px; padding: 9px 12px; font-size: 12px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
 
+    .livePulse {
+      display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+      background: #22c55e; box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
+      animation: tgPulse 1.6s infinite; vertical-align: middle;
+    }
+    @keyframes tgPulse {
+      0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+      70% { box-shadow: 0 0 0 6px rgba(34, 197, 94, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+    }
+    .tradeGauge {
+      background: #0a101b; border: 1px solid var(--border2); border-radius: 9px;
+      padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .tradeGauge.compact { padding: 6px 8px; gap: 4px; min-width: 240px; }
+    .tgHead { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; }
+    .tgBarWrap { position: relative; height: 12px; display: flex; align-items: center; margin: 2px 0; }
+    .tgTrack {
+      position: relative; width: 100%; height: 7px; border-radius: 999px;
+      background: #172033; overflow: hidden; border: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .tgZoneSl { position: absolute; top: 0; bottom: 0; left: 0; background: rgba(239, 68, 68, 0.14); }
+    .tgZoneTp { position: absolute; top: 0; bottom: 0; right: 0; background: rgba(34, 197, 94, 0.12); }
+    .tgFill { position: absolute; top: 0; bottom: 0; transition: left 0.35s ease, width 0.35s ease; }
+    .tgEntryPin {
+      position: absolute; top: -2px; bottom: -2px; width: 2px;
+      background: #e2e8f0; opacity: 0.75; transform: translateX(-50%); z-index: 2;
+    }
+    .tgPricePin {
+      position: absolute; top: 50%; width: 11px; height: 11px; border-radius: 50%;
+      border: 2px solid #0b0f17; transform: translate(-50%, -50%); z-index: 3;
+      transition: left 0.35s ease;
+    }
+    .tgDistRow { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; flex-wrap: wrap; }
+
     @media (max-width: 1150px) {
       .kpiGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .scannerGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -540,6 +575,81 @@ function renderScanner() {
   }).join('')
 }
 
+function renderTradeGaugeHtml(pos, { compact = false } = {}) {
+  if (!pos) return ''
+  const side = String(pos.status || pos.side || 'long').toLowerCase()
+  const entry = Number(pos.entryPrice)
+  const sl = Number(pos.stopLoss)
+  const tp = Number(pos.takeProfit)
+  const hasLive = Boolean(pos.hasLivePrice ?? (Number(pos.currentPrice ?? pos.lastClose) > 0))
+  const cur = Number(pos.currentPrice ?? pos.lastClose ?? entry)
+  const anchor = Number.isFinite(Number(pos.entryAnchorPct)) ? Number(pos.entryAnchorPct) : 50
+  const fill = Number.isFinite(Number(pos.barFillPct)) ? Number(pos.barFillPct) : anchor
+  const fav = fill >= anchor
+  const fillLeft = Math.min(anchor, fill)
+  const fillWidth = Math.max(2, Math.abs(fill - anchor))
+  const fillColor = fav ? 'linear-gradient(90deg, #10b981, #22c55e)' : 'linear-gradient(90deg, #ef4444, #f97316)'
+  const pinColor = fav ? '#22c55e' : '#ef4444'
+  const tone = pos.proximityTone || (fav ? 'green' : 'amber')
+  const tagCls = tone === 'green' ? 'b-green' : tone === 'red' ? 'b-red' : tone === 'amber' ? 'b-amber' : tone === 'blue' ? 'b-blue' : 'b-muted'
+  const movePts = Number(pos.moveFromEntry) || 0
+  const moveSign = movePts >= 0 ? '+' : ''
+  const mtmVal = Number(pos.mtm ?? pos.unrealizedPnl)
+  const netVal = Number(pos.netMtm)
+  const rVal = Number(pos.currentR)
+  const tpProg = Number(pos.tpProgressPct) || 0
+  const distTp = Number(pos.distToTp)
+  const distSl = Number(pos.distToSl)
+  const tpTxt = Number.isFinite(distTp)
+    ? (distTp <= 0 ? '🎯 Target Reached' : `${fmt(distTp)} pts (${pos.distToTpPct != null ? `${fmt(pos.distToTpPct, 2)}%` : '—'}) to TP`)
+    : '—'
+  const slTxt = Number.isFinite(distSl)
+    ? (distSl <= 0 ? '⚠ At SL' : `${fmt(distSl)} pts (${pos.distToSlPct != null ? `${fmt(pos.distToSlPct, 2)}%` : '—'}) cushion`)
+    : '—'
+  const progLabel = tpProg >= 0
+    ? `<span class="green">${fmt(tpProg, 1)}% toward TP</span>`
+    : `<span class="red">${fmt(Math.abs(tpProg), 1)}% toward SL</span>`
+
+  const optHtml = pos.optionEntryPrem ? `
+    <div class="tgDistRow mono" style="padding-top:4px;border-top:1px dashed rgba(56,189,248,0.22);color:#bae6fd">
+      <span><b class="blue">${esc(pos.optionSymbol || pos.optionStrike || 'OPTION')}</b> · Live <b>₹${fmt(pos.optionLivePrem ?? pos.optionEntryPrem)}</b> <span class="muted">(Ent ₹${fmt(pos.optionEntryPrem)}${pos.optionPremMovePct != null ? ` ${pos.optionPremMovePct >= 0 ? '+' : ''}${fmt(pos.optionPremMovePct, 1)}%` : ''})</span></span>
+      ${pos.optionTpPrem ? `<span>SL <b class="red">₹${fmt(pos.optionSlPrem)}</b> · TP <b class="green">₹${fmt(pos.optionTpPrem)}</b>${pos.optionDistToTpPrem != null ? ` (${pos.optionDistToTpPrem <= 0 ? 'HIT' : `₹${fmt(pos.optionDistToTpPrem)} left`})` : ''}</span>` : ''}
+    </div>` : ''
+
+  return `
+    <div class="tradeGauge ${compact ? 'compact' : ''}">
+      <div class="tgHead">
+        <span class="mono">
+          <span class="livePulse" style="margin-right:5px;background:${hasLive ? '#22c55e' : '#f59e0b'}"></span>
+          <b>${fmt(cur)}</b>
+          ${hasLive ? `<span class="${movePts >= 0 ? 'green' : 'red'}" style="margin-left:4px">${moveSign}${fmt(movePts)}</span>` : ''}
+          ${Number.isFinite(rVal) ? `<span class="muted" style="margin-left:4px">(${rVal >= 0 ? '+' : ''}${fmt(rVal, 2)}R)</span>` : ''}
+        </span>
+        <span style="display:flex;align-items:center;gap:5px">
+          ${Number.isFinite(mtmVal) ? `<b class="mono ${mtmVal >= 0 ? 'green' : 'red'}">${inr(mtmVal)}</b>` : ''}
+          ${Number.isFinite(netVal) && !compact ? `<span class="small muted mono">(Net ${inr(netVal)})</span>` : ''}
+          <span class="badge ${tagCls}">${esc(pos.proximityTag || (side === 'short' ? 'SHORT' : 'LONG'))}</span>
+        </span>
+      </div>
+      <div class="tgBarWrap" title="SL ${fmt(sl)} ← Entry ${fmt(entry)} → TP ${fmt(tp)}">
+        <div class="tgTrack">
+          <div class="tgZoneSl" style="width:${anchor}%"></div>
+          <div class="tgZoneTp" style="width:${Math.max(0, 100 - anchor)}%"></div>
+          <div class="tgFill" style="left:${fillLeft}%;width:${fillWidth}%;background:${fillColor}"></div>
+        </div>
+        <div class="tgEntryPin" style="left:${anchor}%"></div>
+        <div class="tgPricePin" style="left:${fill}%;background:${pinColor};box-shadow:0 0 8px ${pinColor}"></div>
+      </div>
+      <div class="tgDistRow mono">
+        <span class="red">SL ${fmt(sl)} · ${esc(slTxt)}</span>
+        <span>${progLabel}</span>
+        <span class="green">TP ${fmt(tp)} · ${esc(tpTxt)}</span>
+      </div>
+      ${optHtml}
+    </div>
+  `
+}
+
 function renderSideRail() {
   const row = state.scanner.find((s) => s.symbol === state.symbol)
   const b = state.barsData || {}
@@ -585,9 +695,8 @@ function renderSideRail() {
   `
 
   const posCard = document.getElementById('positionCard')
-  const pos = b.position || row?.position
   const pfPos = (state.portfolio?.positions || []).find((p) => p.symbol === state.symbol)
-  const livePrem = pfPos?.optionLivePrem ?? null
+  const pos = pfPos || b.position || row?.position
   if (!pos) {
     const plan = b.tradePlan || b.armedSetup || dec.tradePlan || dec.armedSetup || row?.armedSetup
     const opSel = b.optionPlan?.selected || null
@@ -597,21 +706,16 @@ function renderSideRail() {
       ${opSel ? `<div class="small blue mono" style="margin-top:4px">Pick: <b>${esc(opSel.strikeName)}</b> · Entry <b>₹${fmt(opSel.estPremium)}</b> · Opt SL <b>₹${fmt(opSel.optionSlPrem)}</b> · Opt TP <b>₹${fmt(opSel.optionTpPrem)}</b></div>` : ''}
     `
   } else {
-    const mtmVal = pfPos?.mtm ?? pos.unrealizedPnl ?? 0
+    const posObj = { ...pos, ...(pfPos || {}) }
+    const mtmVal = posObj.mtm ?? pos.unrealizedPnl ?? 0
     const mtmCls = mtmVal >= 0 ? 'green' : 'red'
     posCard.innerHTML = `
       <div class="cardHead">
         <h3 class="cardTitle">${esc(pos.symbol || state.symbol)} · ${esc(pos.status.toUpperCase())}</h3>
         <button class="btn danger" style="padding:3px 9px;font-size:11px" onclick="closePosition('${pos.symbol || state.symbol}')">Close</button>
       </div>
-      <div class="mono ${mtmCls}" style="font-size:16px;font-weight:800">${inr(mtmVal)}</div>
-      <div class="small muted" style="margin-top:5px">
-        Spot <span class="mono">${fmt(pos.entryPrice)}</span> · SL <span class="mono">${fmt(pos.stopLoss)}</span> · TP <span class="mono">${fmt(pos.takeProfit)}</span>
-      </div>
-      ${(pos.optionSymbol || pos.optionStrike) ? `<div class="small blue mono" style="margin-top:4px">
-        <b>${esc(pos.optionSymbol || pos.optionStrike)}</b> (${pos.optionLots || 1}L × ${pos.optionLotSize || pos.qty})<br/>
-        Opt Entry <b>₹${fmt(pos.optionEntryPrem)}</b>${livePrem != null ? ` → Live <b>₹${fmt(livePrem)}</b>` : ''}${pos.optionSlPrem ? ` · SL <b>₹${fmt(pos.optionSlPrem)}</b> · TP <b>₹${fmt(pos.optionTpPrem)}</b>` : ''}
-      </div>` : ''}
+      <div class="mono ${mtmCls}" style="font-size:16px;font-weight:800;margin-bottom:6px">${inr(mtmVal)} <span class="small muted">${posObj.entryPrice ? `· Entry ${fmt(posObj.entryPrice)}` : ''}</span></div>
+      ${renderTradeGaugeHtml(posObj)}
     `
   }
 
@@ -679,14 +783,15 @@ function renderDrawer() {
         <span>Max DD: <b class="red">${rm.maxDrawdownPct != null ? `${rm.maxDrawdownPct}%` : '—'}</b></span>
       </div>` : ''}
       <div class="small muted" style="margin-bottom:6px">Open Positions (${open.length})</div>
-      ${open.length ? `<table><thead><tr><th>Symbol</th><th>Side / Option</th><th>Entry</th><th>SL / TP</th><th>Used</th><th>MTM</th><th></th></tr></thead><tbody>
+      ${open.length ? `<table><thead><tr><th>Symbol &amp; Entry</th><th>Live Price &amp; Target Proximity</th><th>Used</th><th></th></tr></thead><tbody>
         ${open.map((p) => `<tr>
-          <td><b>${esc(p.symbol)}</b></td>
-          <td><span class="badge ${p.status === 'long' ? 'b-green' : 'b-red'}">${p.status.toUpperCase()}</span>${p.optionSymbol ? `<div class="small blue mono">${esc(p.optionSymbol)}</div>` : ''}</td>
-          <td class="mono">${fmt(p.entryPrice)}${p.optionEntryPrem ? `<div class="small blue">Opt ₹${fmt(p.optionEntryPrem)}${p.optionLivePrem ? ` → ₹${fmt(p.optionLivePrem)}` : ''}</div>` : ''}</td>
-          <td class="mono">${fmt(p.stopLoss)} / ${fmt(p.takeProfit)}${p.optionSlPrem ? `<div class="small muted">Opt ₹${fmt(p.optionSlPrem)} / ₹${fmt(p.optionTpPrem)}</div>` : ''}</td>
+          <td>
+            <b>${esc(p.symbol)}</b> <span class="badge ${p.status === 'long' ? 'b-green' : 'b-red'}">${p.status.toUpperCase()}</span>
+            <div class="small mono muted" style="margin-top:2px">Entry ${fmt(p.entryPrice)}</div>
+            ${p.optionSymbol ? `<div class="small blue mono">${esc(p.optionSymbol)}</div>` : ''}
+          </td>
+          <td>${renderTradeGaugeHtml(p, { compact: true })}</td>
           <td class="mono">${inr(p.capitalUsed)}</td>
-          <td class="mono ${(p.mtm ?? p.unrealizedPnl ?? 0) >= 0 ? 'green' : 'red'}">${inr(p.mtm ?? p.unrealizedPnl)}</td>
           <td><button class="btn danger" style="padding:3px 8px;font-size:11px" onclick="closePosition('${p.symbol}')">Close</button></td>
         </tr>`).join('')}
       </tbody></table>` : '<div class="small muted" style="margin-bottom:12px">No open positions.</div>'}
@@ -740,6 +845,7 @@ function renderDrawer() {
             <span>Since Running: <b class="mono ${sEff >= 0 ? 'green' : 'red'}">${inr(sEff)}</b> <span class="muted mono">(${a.sessionWins || 0}W/${a.sessionLosses || 0}L)</span></span>
             <span class="muted">Overall: <b class="mono ${tEff >= 0 ? 'green' : 'red'}">${inr(tEff)}</b> <span class="mono">(${a.totalTrades || 0}T)</span></span>
           </div>
+          ${a.openPosition ? renderTradeGaugeHtml(a.openPosition) : ''}
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
             <span class="badge ${pCls}">${esc(phase)}</span>
             ${r.direction && r.direction !== 'neutral' ? `<span class="badge ${dir === 'LONG' ? 'b-green' : 'b-red'}">${dir}</span>` : ''}
@@ -1265,12 +1371,38 @@ es.addEventListener('alert', (ev) => {
 es.addEventListener('tick', (ev) => {
   try {
     const t = JSON.parse(ev.data)
+    let touchedPositions = false
+    if (Array.isArray(t.livePositions) && state.portfolio) {
+      state.portfolio.positions = t.livePositions
+      const map = new Map(t.livePositions.map((p) => [p.symbol, p]))
+      for (const s of (state.scanner || [])) {
+        const lp = map.get(s.symbol)
+        if (lp?.currentPrice != null) s.lastPrice = lp.currentPrice
+      }
+      touchedPositions = true
+    }
     if (t.momentumAgents && state.status) {
       state.status.momentumAgents = t.momentumAgents
+      if (state.portfolio?.positions?.length) {
+        const mMap = new Map((t.momentumAgents.items || []).filter((i) => i.openPosition).map((i) => [i.symbol, i.openPosition]))
+        state.portfolio.positions = state.portfolio.positions.map((p) => {
+          const mp = mMap.get(p.symbol)
+          return mp ? { ...p, ...mp } : p
+        })
+        for (const s of (state.scanner || [])) {
+          const mp = mMap.get(s.symbol)
+          if (mp?.currentPrice != null) s.lastPrice = mp.currentPrice
+        }
+        touchedPositions = true
+      }
       renderHeader()
       renderScanner()
-      if (state.tab === 'agents') renderDrawer()
     }
+    if (touchedPositions) {
+      renderKpis()
+      renderSideRail()
+    }
+    if (state.tab === 'agents' || (state.tab === 'trades' && touchedPositions)) renderDrawer()
   } catch {}
 })
 
@@ -1286,8 +1418,12 @@ setInterval(() => {
   })
 }, 1000)
 
-refreshAll().catch((e) => showError(e.message))
-setInterval(() => refreshAll().catch(() => {}), 15000)
+async function scheduleFastRefresh() {
+  try { await refreshAll() } catch (e) { if (!state.status) showError(e.message) }
+  const hasOpen = Boolean((state.portfolio?.positions?.length > 0) || (state.status?.momentumAgents?.items || []).some((a) => a.openPosition))
+  setTimeout(scheduleFastRefresh, hasOpen ? 5000 : 15000)
+}
+scheduleFastRefresh()
   </script>
 </body>
 </html>

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { priceOptionBS, buildOptionChain, selectOptimalOptionStrike, repriceOptionPosition } from '../lib/options.js'
+import { priceOptionBS, buildOptionChain, selectOptimalOptionStrike, repriceOptionPosition, computePositionLiveMetrics } from '../lib/options.js'
 import { Store } from '../lib/store.js'
 import { NotificationHub } from '../lib/notify.js'
 import { Agent } from '../lib/agent.js'
@@ -100,6 +100,61 @@ await test('Agent tracks SENSEX CE option entry, live Gamma+Theta repricing, and
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+await test('computePositionLiveMetrics computes long/short target proximity, option live distances, and safe guards', async () => {
+  const chargesCfg = { charges: { brokerFlatFee: 40, exchangePct: 0.05, sttPct: 0.025, gstPct: 18 } }
+
+  // 1. Long spot position near TP (entry=24000, sl=23900, tp=24200 -> slDist=100, tpDist=200 -> anchor=33.3%)
+  const longPos = { symbol: 'NIFTY50', status: 'long', entryPrice: 24000, stopLoss: 23900, takeProfit: 24200, qty: 10, entryValue: 240000 }
+  const nearTp = computePositionLiveMetrics(longPos, 24160, chargesCfg)
+  assert.equal(nearTp.currentPrice, 24160)
+  assert.equal(nearTp.distToTp, 40)
+  assert.equal(nearTp.distToSl, 260)
+  assert.equal(nearTp.tpProgressPct, 80)
+  assert.equal(nearTp.currentR, 1.6)
+  assert.equal(nearTp.proximityTag, '🔥 NEAR TP')
+  assert.equal(nearTp.entryAnchorPct, 33.3)
+  assert.ok(nearTp.barFillPct > 85 && nearTp.mtm === 1600 && nearTp.netMtm < 1600)
+
+  // 2. Short position underwater near SL (entry=84000, sl=84200, tp=83600 -> current=84160 => -80% toward SL)
+  const shortPos = { symbol: 'SENSEX', status: 'short', entryPrice: 84000, stopLoss: 84200, takeProfit: 83600, qty: 5, entryValue: 420000 }
+  const nearSl = computePositionLiveMetrics(shortPos, 84160, chargesCfg)
+  assert.equal(nearSl.distToSl, 40)
+  assert.equal(nearSl.distToTp, 560)
+  assert.equal(nearSl.tpProgressPct, -80)
+  assert.equal(nearSl.proximityTag, '🚨 NEAR SL')
+  assert.ok(nearSl.barFillPct < nearSl.entryAnchorPct && nearSl.mtm === -800)
+
+  // 3. Index Option position tracks optionLivePrem, optionDistToTpPrem & optionDistToSlPrem
+  const optPos = {
+    symbol: 'SENSEX',
+    status: 'long',
+    entryPrice: 83800,
+    stopLoss: 83600,
+    takeProfit: 84200,
+    qty: 20,
+    entryValue: 20 * 240,
+    optionSymbol: 'SENSEX 83800 CE',
+    optionQty: 20,
+    optionDelta: 0.52,
+    optionGamma: 0.0005,
+    optionThetaPerDay: -18,
+    optionEntryPrem: 240,
+    optionSlPrem: 140,
+    optionTpPrem: 450,
+    entryAt: new Date(Date.now() - 30 * 60_000).toISOString()
+  }
+  const optMetrics = computePositionLiveMetrics(optPos, 84050, chargesCfg)
+  assert.ok(optMetrics.optionLivePrem > 240)
+  assert.ok(optMetrics.optionDistToTpPrem < 210 && optMetrics.optionDistToSlPrem > 100)
+  assert.ok(optMetrics.optionPremMovePct > 0 && optMetrics.mtm > 0)
+
+  // 4. Guards when spot price is missing or SL == TP == Entry
+  const flatNoTick = computePositionLiveMetrics({ symbol: 'GOLD', status: 'long', entryPrice: 75000, stopLoss: 75000, takeProfit: 75000, qty: 1 }, null, chargesCfg)
+  assert.equal(flatNoTick.hasLivePrice, false)
+  assert.equal(flatNoTick.proximityTag, '⏳ WAIT TICK')
+  assert.equal(flatNoTick.barFillPct, 50)
 })
 
 console.log(`\n${passed} options tests passed`)
