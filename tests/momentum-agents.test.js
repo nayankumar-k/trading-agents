@@ -9,6 +9,7 @@ import { TelegramBot } from '../lib/telegram.js'
 import { withIndicators } from '../lib/strategy.js'
 import { computeVolumeSupportResistance } from '../lib/patterns.js'
 import { detectPreMomentum, MomentumAgentManager } from '../lib/momentum-agents.js'
+import { checkStopTarget } from '../lib/sizing.js'
 
 let passed = 0
 async function test(name, fn) {
@@ -308,6 +309,88 @@ await test('TelegramBot.sendRichAlert formats scannable bold numbers & agent run
     assert.ok(sentHtml.includes('<b>64,120.00</b>') && sentHtml.includes('<b>64,320.00</b>'))
     assert.ok(sentHtml.includes('<b>+₹2,380.50</b>'))
     assert.ok(sentHtml.includes('Agent Running P&amp;L: <b>+₹3,420.50</b>'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await test('MomentumAgentManager arms PRE_MOMENTUM trigger, picks trade when live price crosses triggerPrice, and settles SL / TP on 1m ticks', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'momo-arm-sl-tp-'))
+  try {
+    const store = new Store(path.join(dir, 'state.json'))
+    const cfg = {
+      symbols: [
+        { id: 'GOLD', type: 'commodity', currency: 'INR', hours: { open: '00:00', close: '23:59', tz: '+00:00' }, holidays: [] }
+      ],
+      wallet: { startingEquity: 100000, currency: 'INR', riskPerTradePercent: 2, maxLeverage: 3, optionMode: false },
+      risk: { stopLossPct: 2, takeProfitPct: 4, stopAtrMult: 2.0, takeProfitRMult: 2.0, minStopPct: 0.25, maxOpenPositions: 1, maxPortfolioRiskPercent: 8, autoExecute: true, minCommodityExpectedRoiPct: 0.1, minExpectedProfitInr: 10, cooldownBarsAfterSl: 0 },
+      charges: { brokerFlatFee: 40, exchangePct: 0.05, sttPct: 0.025, gstPct: 18 },
+      monitoring: { skipOutsideHours: false, pollMs: 60000, fastPollMs: 10000 },
+      notifications: { telegramEnabled: false },
+      ai: { mode: 'VETO_ACTIVE' }
+    }
+    const notify = new NotificationHub({ config: cfg, store })
+    const baseBars = makeSqueezeBreakout1mBars()
+    let currentBars = [...baseBars]
+    const provider = {
+      getResearchBars: async () => ({ bars: currentBars, interval: '1m' }),
+      getUsdInr: async () => ({ rate: 1, live: true })
+    }
+    const ai = {
+      mode: 'VETO_ACTIVE',
+      model: 'qwen2.5:1.5b',
+      analyzeSetup: async () => ({ status: 'OK', model: 'qwen2.5:1.5b', verdict: 'APPROVE', thesis: 'Clean coil', latencyMs: 10 }),
+      reviewClosedTrade: async () => null
+    }
+    const agent = new Agent({ config: cfg, store, provider, ai, notify })
+    agent.momentumAgents.setSettings({ minIgnitionScore: 60, tradeMinScore: 95, quantFastTrackScore: 98 })
+
+    const stGold = agent.momentumAgents.agents.get('GOLD')
+    stGold.armedTrigger = {
+      direction: 'long',
+      triggerPrice: 25020,
+      stopLoss: 24960,
+      target1: 25120,
+      target2: 25200,
+      slReason: 'Below DEMAND',
+      score: 69,
+      aiConfirm: { verdict: 'APPROVE' },
+      createdAt: new Date().toISOString(),
+      expiresAtMs: Date.now() + 15 * 60_000
+    }
+
+    // 1) Live 1m bar crosses ABOVE triggerPrice (25030 >= 25020) -> MUST pick up trade automatically!
+    const crossBar = {
+      t: new Date(Date.parse(baseBars[baseBars.length - 1].t) + 60_000).toISOString(),
+      open: 25015, high: 25032, low: 25012, close: 25030, volume: 1800
+    }
+    currentBars = [...baseBars, crossBar]
+    const rEnter = await agent.momentumAgents.runSymbol('GOLD', { manual: true })
+    assert.equal(rEnter.ok, true)
+    assert.equal(rEnter.agent.lastResult.tradeExecuted, true, `expected armed trigger entry, got ${rEnter.agent.lastResult.tradeStatus}`)
+    assert.equal(rEnter.agent.lastResult.tradeStatus, 'EXECUTED_TRIGGER_BREAKOUT')
+    const openPos = store.getPosition('GOLD')
+    assert.ok(openPos && Math.abs(openPos.stopLoss - 24960) < 1e-6 && Math.abs(openPos.takeProfit - 25200) < 1e-6)
+
+    // 2) Live 1m bar drops BELOW StopLoss (24950 <= 24960) -> MUST settle trade immediately via 1m exit!
+    const slBar = {
+      t: new Date(Date.parse(crossBar.t) + 60_000).toISOString(),
+      open: 25020, high: 25020, low: 24948, close: 24950, volume: 1900
+    }
+    currentBars = [...baseBars, crossBar, slBar]
+    const rSl = await agent.momentumAgents.runSymbol('GOLD', { manual: true })
+    assert.equal(rSl.ok, true)
+    assert.equal(rSl.agent.lastResult.tradeStatus, 'EXIT_STOP_LOSS')
+    assert.equal(store.getPosition('GOLD'), null, 'position must close when price drops below SL')
+
+    // 3) Check liveSpot parameter on checkStopTarget catches TP/SL even before bar high/low expands
+    const dummyPos = { status: 'long', entryPrice: 100, stopLoss: 95, takeProfit: 110 }
+    const tpHit = checkStopTarget(dummyPos, { open: 105, high: 107, low: 104, close: 107 }, 110.5)
+    assert.ok(tpHit && tpHit.reason === 'TAKE_PROFIT' && tpHit.price === 110.5)
+    const slHit = checkStopTarget(dummyPos, { open: 100, high: 101, low: 98, close: 98 }, 94.2)
+    assert.ok(slHit && slHit.reason === 'STOP_LOSS' && slHit.price === 94.2)
+
+    agent.momentumAgents.stopAllTimers()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
