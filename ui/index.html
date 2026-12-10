@@ -95,14 +95,19 @@
     .kpiVal { font-size: 20px; font-weight: 800; margin-top: 3px; }
     .kpiSub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
 
-    .scannerGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
-    .scanCard {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-      padding: 10px 12px; cursor: pointer; transition: 0.15s border-color, 0.15s transform;
+    .agentGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 10px; }
+    .agentCard {
+      background: #0b111c; border: 1px solid var(--border); border-radius: 10px;
+      padding: 11px 12px; cursor: pointer; display: flex; flex-direction: column; gap: 7px;
+      transition: 0.15s border-color, 0.15s box-shadow, 0.15s transform;
     }
-    .scanCard:hover { border-color: var(--border2); transform: translateY(-1px); }
-    .scanCard.selected { border-color: var(--blue); background: #111c2e; }
-    .scanCard.armed { border-color: rgba(245, 158, 11, 0.7); box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25); }
+    .agentCard:hover { border-color: var(--border2); transform: translateY(-1px); }
+    .agentCard.activeAgent { border-color: rgba(34, 197, 94, 0.5); }
+    .agentCard.armed { border-color: rgba(245, 158, 11, 0.72); box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.22); }
+    .agentCard.selected { border-color: var(--blue) !important; background: #101a2c; box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 8px 24px rgba(2, 132, 199, 0.16); }
+    .liveTickerPrice { font-size: 18px; font-weight: 800; letter-spacing: -0.01em; transition: color 0.25s ease; }
+    .liveTickerPrice.tickUp { color: #4ade80; }
+    .liveTickerPrice.tickDown { color: #f87171; }
 
     .workspace { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(320px, 1fr); gap: 14px; align-items: start; }
     .chartToolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -179,11 +184,11 @@
 
     @media (max-width: 1150px) {
       .kpiGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .scannerGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .agentGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .workspace { grid-template-columns: 1fr; }
     }
     @media (max-width: 680px) {
-      .kpiGrid, .scannerGrid { grid-template-columns: 1fr; }
+      .kpiGrid, .agentGrid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -219,15 +224,19 @@
     <!-- 4 Core KPI Cards -->
     <div id="kpiGrid" class="kpiGrid"></div>
 
-    <!-- 5-Symbol Live Market Scanner -->
-    <div id="scannerGrid" class="scannerGrid"></div>
+    <!-- Single Unified Agent & Live Markets Command Board -->
+    <div class="card" id="agentBoardCard">
+      <div id="agentBoardControls"></div>
+      <div id="agentBoardGrid" class="agentGrid"></div>
+    </div>
 
-    <!-- Main Workspace: Chart + AI Agent Brain -->
-    <div class="workspace">
+    <!-- Selected Agent Chart + Decision Workspace (Directly Under Agent Board) -->
+    <div class="workspace" id="chartWorkspace">
       <div class="card">
         <div class="chartToolbar">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span id="chartSymTitle" style="font-size:15px;font-weight:800">NIFTY50</span>
+            <span id="chartLivePrice" class="mono" style="font-size:15px;font-weight:800;color:#e2e8f0"></span>
             <span id="mktBadge" class="badge b-muted">—</span>
             <button id="focusBtn" class="btn" style="padding:4px 9px;font-size:11px" onclick="toggleFocus(state.symbol)">🎯 Focus</button>
             <button id="momoSymBtn" class="btn" style="padding:4px 9px;font-size:11px" onclick="toggleMomoAgent(state.symbol)" title="Toggle 1-minute pre-momentum agent for this symbol">⚡ 1m Agent</button>
@@ -297,7 +306,6 @@
       <div class="tabsHeader" id="drawerTabs">
         <div class="tabBtns">
           <button class="tabBtn active" data-tab="trades">Trades &amp; Positions</button>
-          <button class="tabBtn" data-tab="agents">⚡ Agents (1m) <span id="agentsActiveBadge" class="badge b-green" style="display:none">0</span></button>
           <button class="tabBtn" data-tab="brain">AI Brain &amp; Playbook</button>
           <button class="tabBtn" data-tab="alerts">Alerts <span id="alertBadge" class="badge b-amber" style="display:none">0</span></button>
           <button class="tabBtn" data-tab="logs">Logs &amp; Backtest</button>
@@ -384,7 +392,23 @@ const state = {
   traces: [],
   proposals: [],
   backtest: null,
-  unreadAlerts: 0
+  unreadAlerts: 0,
+  agentFilter: 'all',
+  prevPrices: {},
+  priceFlashes: {}
+}
+
+function noteLivePrice(sym, px) {
+  const num = Number(px)
+  if (!sym || !Number.isFinite(num) || num <= 0) return
+  const prev = state.prevPrices[sym]
+  if (Number.isFinite(prev) && prev !== num) {
+    state.priceFlashes[sym] = num > prev ? 'tickUp' : 'tickDown'
+    setTimeout(() => {
+      if (state.priceFlashes[sym]) { delete state.priceFlashes[sym] }
+    }, 1800)
+  }
+  state.prevPrices[sym] = num
 }
 
 let priceChart = null, candleSeries = null, ema20Series = null, ema50Series = null, priceLines = []
@@ -464,11 +488,6 @@ function renderHeader() {
     mHdrBtn.textContent = `⚡ 1m Agents: ${activeAgents}`
     mHdrBtn.className = `btn ${activeAgents > 0 ? 'active' : ''}`
   }
-  const mBadge = document.getElementById('agentsActiveBadge')
-  if (mBadge) {
-    mBadge.textContent = activeAgents
-    mBadge.style.display = activeAgents > 0 ? 'inline-block' : 'none'
-  }
   const mSymBtn = document.getElementById('momoSymBtn')
   if (mSymBtn) {
     const symAgent = (ma.items || []).find((x) => x.symbol === state.symbol)
@@ -533,43 +552,170 @@ function renderKpis() {
   `
 }
 
-function renderScanner() {
-  const grid = document.getElementById('scannerGrid')
+function renderAgentBoard() {
+  const ctrlEl = document.getElementById('agentBoardControls')
+  const gridEl = document.getElementById('agentBoardGrid')
+  if (!ctrlEl || !gridEl) return
+
+  const ma = state.status?.momentumAgents || { items: [], activeCount: 0, minIgnitionScore: 65, tradeMinScore: 76, quantFastTrackScore: 84, totalSessionNetPnl: 0 }
+  const items = ma.items || []
+  const scanMap = new Map((state.scanner || []).map((s) => [s.symbol, s]))
+  const posMap = new Map((state.portfolio?.positions || []).map((p) => [p.symbol, p]))
   const fSym = state.status?.focusSymbol || null
-  const momoMap = new Map(((state.status?.momentumAgents?.items) || []).map((m) => [m.symbol, m]))
-  grid.innerHTML = state.scanner.map((s) => {
-    const sel = s.symbol === state.symbol ? 'selected' : ''
-    const isFocused = Boolean(fSym && fSym === s.symbol)
-    const isClosed = s.marketStatus !== 'open'
-    const armed = !isClosed && s.armedSetup ? 'armed' : ''
-    const ma = momoMap.get(s.symbol)
-    const maOn = Boolean(ma?.enabled)
-    const maPhase = ma?.lastResult?.phase
-    const maScore = ma?.lastResult?.ignitionScore
-    const dir = String(s.directionBias || 'neutral').toUpperCase()
-    const score = s.effectiveScore ?? s.score ?? 0
-    const mktLabel = s.marketLabel || (s.marketReason === 'closed_holiday' ? 'HOLIDAY' : s.marketReason === 'closed_weekend' ? 'WEEKEND' : 'CLOSED')
-    const badgeHtml = isClosed
-      ? `<span class="badge ${mktLabel === 'HOLIDAY' ? 'b-amber' : 'b-muted'}">${esc(mktLabel)}</span>`
-      : `<span class="badge ${dir === 'LONG' ? 'b-green' : dir === 'SHORT' ? 'b-red' : 'b-muted'}">${dir} · ${score}</span>`
-    const posTag = s.position ? `<span class="badge b-blue">${s.position.status.toUpperCase()}</span>` : (isFocused ? '<span class="badge b-violet">🎯 FOCUS</span>' : '')
-    const subLeft = isClosed ? esc(s.nextOpenText || 'Market closed') : esc(s.focusDossier?.stage || s.regime || 'WAIT')
-    const dim = isClosed ? 0.72 : (fSym && !isFocused ? 0.58 : 1)
+
+  const sessPnl = Number(ma.totalSessionNetPnl) || 0
+  const allTimePnl = Number(ma.totalAllTimeNetPnl) || 0
+  const openTradesCount = posMap.size
+  const idxCount = items.filter((i) => i.type === 'index').length
+  const comCount = items.filter((i) => i.type !== 'index').length
+
+  const filtered = items.filter((a) => {
+    if (state.agentFilter === 'index') return a.type === 'index'
+    if (state.agentFilter === 'commodity') return a.type !== 'index'
+    if (state.agentFilter === 'active') return a.enabled || posMap.has(a.symbol) || scanMap.get(a.symbol)?.marketStatus === 'open'
+    return true
+  })
+
+  if (!ctrlEl.querySelector('select:focus')) {
+    ctrlEl.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border)">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3 class="cardTitle" style="font-size:14.5px">⚡ Agents &amp; Live Markets Board</h3>
+          <span class="badge ${ma.activeCount > 0 ? 'b-green' : 'b-muted'}">${ma.activeCount || 0} Active (1m)</span>
+          ${openTradesCount > 0 ? `<span class="badge b-blue">${openTradesCount} Open Trade${openTradesCount > 1 ? 's' : ''}</span>` : ''}
+          <span class="small muted">Click any agent card to inspect its live chart below</span>
+        </div>
+        <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-top:5px">
+          <span class="small muted">Since Running: <b class="mono ${sessPnl >= 0 ? 'green' : 'red'}" style="font-size:14px">${sessPnl >= 0 ? '+' : ''}${inr(sessPnl)}</b></span>
+          <span class="small muted mono">Realized: <b>${inr(ma.totalSessionRealizedPnl || 0)}</b> · Open MTM: <b class="${(ma.totalOpenMtm || 0) >= 0 ? 'green' : 'red'}">${inr(ma.totalOpenMtm || 0)}</b> · ${ma.totalSessionWins || 0}W/${ma.totalSessionLosses || 0}L (${ma.totalSessionTrades || 0}T)</span>
+          <span class="small muted mono">All-Time: <b class="${allTimePnl >= 0 ? 'green' : 'red'}">${inr(allTimePnl)}</b></span>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <div class="segGroup">
+          <button class="segBtn ${state.agentFilter === 'all' ? 'active' : ''}" onclick="setAgentFilter('all')">All (${items.length})</button>
+          <button class="segBtn ${state.agentFilter === 'index' ? 'active' : ''}" onclick="setAgentFilter('index')">Indices (${idxCount})</button>
+          <button class="segBtn ${state.agentFilter === 'commodity' ? 'active' : ''}" onclick="setAgentFilter('commodity')">Commodities (${comCount})</button>
+          <button class="segBtn ${state.agentFilter === 'active' ? 'active' : ''}" onclick="setAgentFilter('active')">Open / Active</button>
+        </div>
+        <label class="small muted">Alert:
+          <select class="input" style="padding:3px 5px;font-size:11px;margin-left:2px" onchange="setMomoSettings({ minIgnitionScore: Number(this.value) })">
+            ${[55, 60, 65, 70, 75].map((v) => `<option value="${v}" ${(ma.minIgnitionScore || 65) === v ? 'selected' : ''}>${v}+</option>`).join('')}
+          </select>
+        </label>
+        <label class="small muted">Trade:
+          <select class="input" style="padding:3px 5px;font-size:11px;margin-left:2px" onchange="setMomoSettings({ tradeMinScore: Number(this.value) })">
+            ${[70, 74, 76, 80, 84].map((v) => `<option value="${v}" ${(ma.tradeMinScore || 76) === v ? 'selected' : ''}>${v}+</option>`).join('')}
+          </select>
+        </label>
+        <label class="small muted">Q100%:
+          <select class="input" style="padding:3px 5px;font-size:11px;margin-left:2px" onchange="setMomoSettings({ quantFastTrackScore: Number(this.value) })">
+            ${[80, 84, 88, 92].map((v) => `<option value="${v}" ${(ma.quantFastTrackScore || 84) === v ? 'selected' : ''}>${v}+</option>`).join('')}
+          </select>
+        </label>
+        <button class="btn primary" style="padding:4px 10px;font-size:11px" onclick="bulkMomoAgents('start_all')">▶ Start All Open</button>
+        <button class="btn danger" style="padding:4px 10px;font-size:11px" onclick="bulkMomoAgents('stop_all')">⏹ Stop All</button>
+        <button class="btn" style="padding:4px 9px;font-size:11px" onclick="resetMomoSessionPnl()" title="Reset Since Running P&L">↺ Reset P&amp;L</button>
+      </div>
+    </div>
+  `
+  }
+
+  if (!filtered.length) {
+    gridEl.innerHTML = '<div class="small muted">No matching symbols/agents yet. Loading live feeds...</div>'
+    return
+  }
+
+  gridEl.innerHTML = filtered.map((a) => {
+    const s = scanMap.get(a.symbol) || {}
+    const pfPos = posMap.get(a.symbol) || null
+    const openPos = a.openPosition ? { ...(pfPos || {}), ...a.openPosition } : pfPos
+    const r = a.lastResult || {}
+    const ai = r.aiConfirm || null
+    const isSelected = a.symbol === state.symbol
+    const isFocused = Boolean(fSym && fSym === a.symbol)
+    const mktStatus = a.marketStatus || s.marketStatus || 'closed'
+    const isOpen = mktStatus === 'open'
+    const mktLabel = a.marketLabel || s.marketLabel || (isOpen ? 'OPEN' : 'CLOSED')
+    const livePx = openPos?.currentPrice ?? a.livePrice ?? r.price ?? s.lastPrice ?? null
+    const flashCls = state.priceFlashes[a.symbol] || ''
+    const chgPct = s.change1hPct
+    const phase = isOpen ? (r.phase || (a.enabled ? 'ARMED' : (s.verdict || 'IDLE'))) : mktLabel
+    const dir = String(r.direction && r.direction !== 'neutral' ? r.direction : (s.directionBias || 'neutral')).toUpperCase()
+    const score = r.ignitionScore ?? s.effectiveScore ?? s.score ?? null
+    const nextSec = a.nextRunAt ? Math.max(0, Math.round((Date.parse(a.nextRunAt) - Date.now()) / 1000)) : null
+    const pCls = phase === 'IGNITION' ? 'b-green' : phase === 'PRE_MOMENTUM' ? 'b-amber' : phase === 'COILING' ? 'b-blue' : mktLabel === 'HOLIDAY' ? 'b-amber' : 'b-muted'
+    const aiCls = !ai ? 'b-muted' : ai.verdict === 'APPROVE' ? 'b-green' : ai.verdict === 'VETO' ? 'b-red' : ai.verdict === 'CAUTION' || ai.verdict === 'PENDING' ? 'b-amber' : 'b-muted'
+    const sEff = Number(a.sessionEffectivePnl) || 0
+    const tEff = Number(a.totalEffectivePnl) || 0
+    const ts = r.tradeStatus || ''
+    const tsCls = ts.startsWith('EXECUTED') || ts.startsWith('HOLDING') ? 'b-green' : ts === 'AI_VETO' || ts.startsWith('SKIPPED') ? 'b-amber' : 'b-muted'
+    const armed = isOpen && (phase === 'IGNITION' || phase === 'PRE_MOMENTUM' || s.armedSetup)
+    const dim = !isOpen && !isSelected && !openPos ? 0.8 : 1
+
     return `
-      <div class="scanCard ${sel} ${armed}" style="opacity:${dim};${isFocused ? 'border-color:#a78bfa' : maOn ? 'border-color:rgba(34,197,94,0.45)' : ''}" onclick="selectSymbol('${s.symbol}')">
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <strong>${esc(s.symbol)}</strong>
-          ${badgeHtml}
+      <div class="agentCard ${isSelected ? 'selected' : ''} ${armed ? 'armed' : ''} ${a.enabled ? 'activeAgent' : ''}" style="opacity:${dim}" onclick="selectSymbol('${a.symbol}')">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+            <strong style="font-size:14px">${esc(a.symbol)}</strong>
+            <span class="badge ${isOpen ? 'b-green' : mktLabel === 'HOLIDAY' ? 'b-amber' : 'b-muted'}">${esc(mktLabel)}</span>
+            <span class="badge ${a.enabled ? 'b-green' : 'b-muted'}">${a.enabled ? '1m ON' : 'OFF'}</span>
+            ${isFocused ? '<span class="badge b-violet">🎯 FOCUS</span>' : ''}
+            ${a.running ? '<span class="badge b-blue">SCANNING…</span>' : ''}
+            ${isSelected ? '<span class="badge b-blue">📊 CHART</span>' : ''}
+          </div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap" onclick="event.stopPropagation()">
+            <button class="btn ${a.autoTrade ? 'active' : ''}" style="padding:2px 7px;font-size:10.5px" onclick="toggleMomoAutoTrade('${a.symbol}', ${!a.autoTrade})" title="Auto-execute on AI confirm or Quant 100%">${a.autoTrade ? '🤖 Auto' : '🔔 Alert'}</button>
+            <button class="btn ${a.enabled ? 'danger' : 'primary'}" style="padding:2px 8px;font-size:10.5px" onclick="toggleMomoAgent('${a.symbol}')">${a.enabled ? '⏹ Stop' : '▶ 1m'}</button>
+            <button class="btn" style="padding:2px 7px;font-size:10.5px" onclick="runMomoNow('${a.symbol}')" title="Run immediate 1m scan">⚡</button>
+            <button class="btn ${isFocused ? 'active' : ''}" style="padding:2px 6px;font-size:10.5px" onclick="toggleFocus('${a.symbol}')" title="Lock dedicated focus">🎯</button>
+          </div>
         </div>
-        <div class="mono" style="font-size:15px;font-weight:700;margin-top:4px">${fmt(s.lastPrice)} <span class="small muted">${esc(s.currency)}</span></div>
-        <div class="small muted" style="margin-top:3px;display:flex;justify-content:space-between">
-          <span>${subLeft}</span>
-          ${posTag}
+
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;align-items:baseline;gap:6px">
+            ${isOpen ? `<span class="livePulse" title="Live market tick"></span>` : ''}
+            <span class="mono liveTickerPrice ${flashCls}">${fmt(livePx)}</span>
+            <span class="small muted">${esc(a.currency || s.currency || 'INR')}${a.unit ? `/${esc(a.unit)}` : ''}</span>
+            ${chgPct != null ? `<span class="small mono ${chgPct >= 0 ? 'green' : 'red'}">${chgPct >= 0 ? '▲' : '▼'} ${chgPct >= 0 ? '+' : ''}${fmt(chgPct, 2)}%</span>` : ''}
+          </div>
+          <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+            <span class="badge ${pCls}">${esc(phase)}</span>
+            ${isOpen && dir !== 'NEUTRAL' ? `<span class="badge ${dir === 'LONG' ? 'b-green' : 'b-red'}">${dir}</span>` : ''}
+            ${isOpen && score != null ? `<span class="badge b-violet">${score}/100</span>` : ''}
+            ${ts && ts !== 'WATCHING' ? `<span class="badge ${tsCls}">${esc(ts)}</span>` : ''}
+          </div>
         </div>
-        <div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:6px">
-          <button class="btn ${maOn ? 'active' : ''}" style="padding:2px 7px;font-size:10.5px" onclick="event.stopPropagation();toggleMomoAgent('${s.symbol}')">${maOn ? '⏹ 1m ON' : '▶ 1m'}</button>
-          <span class="small mono ${maPhase === 'IGNITION' ? 'green' : maPhase === 'PRE_MOMENTUM' ? 'amber' : 'muted'}">${ma?.running ? 'Scanning…' : (maPhase && maOn ? `${maPhase} ${maScore ?? ''}` : (maOn ? 'Armed 60s' : '1m idle'))}</span>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;background:var(--panel);border:1px solid var(--border);font-size:11px;flex-wrap:wrap">
+          <span>Running: <b class="mono ${sEff >= 0 ? 'green' : 'red'}">${inr(sEff)}</b> <span class="muted mono">(${a.sessionWins || 0}W/${a.sessionLosses || 0}L)</span></span>
+          <span class="muted">Overall: <b class="mono ${tEff >= 0 ? 'green' : 'red'}">${inr(tEff)}</b> <span class="mono">(${a.totalTrades || 0}T)</span></span>
         </div>
+
+        ${openPos ? renderTradeGaugeHtml(openPos) : ''}
+
+        ${!openPos && r.optionPlan?.selected ? `<div class="small mono" style="padding:5px 8px;border-radius:6px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28)">
+          <b class="blue">${esc(r.optionPlan.selected.strikeName)}</b> (1L=${r.optionPlan.lotSize} · Δ ${r.optionPlan.selected.delta}) · Ent <b>₹${fmt(r.optionPlan.selected.estPremium)}</b> · SL <b class="red">₹${fmt(r.optionPlan.selected.optionSlPrem)}</b> · TP <b class="green">₹${fmt(r.optionPlan.selected.optionTpPrem)}</b>
+        </div>` : ''}
+
+        ${!openPos && r.triggerPrice != null ? `<div class="small mono muted">Trig <b>${fmt(r.triggerPrice)}</b> · SL <b class="red">${fmt(r.stopLoss)}</b> · T1 <b class="green">${fmt(r.target1)}</b> · R:R <b>${r.rewardToRisk ?? '—'}:1</b></div>` : ''}
+
+        ${(r.nearestSupport || r.nearestResistance) ? `<div class="small mono" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:4px 7px;border-radius:6px;background:var(--panel);border:1px solid var(--border)">
+          <span class="green">Sup ${r.nearestSupport ? `${esc(r.nearestSupport.source)} ${fmt(r.nearestSupport.price)}` : '—'}</span>
+          <span class="amber">Res ${r.nearestResistance ? `${esc(r.nearestResistance.source)} ${fmt(r.nearestResistance.price)}` : '—'}</span>
+          ${r.volumeProfile?.poc != null ? `<span class="muted">POC ${fmt(r.volumeProfile.poc)}</span>` : ''}
+        </div>` : ''}
+
+        ${ai ? `<div class="small" style="padding:5px 8px;border-radius:6px;background:var(--panel);border:1px solid var(--border2)">
+          <span class="badge ${aiCls}">${esc(ai.verdict)}</span> <span class="mono muted">${esc(ai.model || 'quant')}</span> · ${esc(ai.thesis || '')}
+        </div>` : ''}
+
+        <div class="small muted mono" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+          <span>${isOpen ? `Scans:${a.runsCount || 0} · Trades:${a.tradesExecuted || 0}` : esc(a.nextOpenText || s.nextOpenText || 'Market Closed')}</span>
+          <span>${a.lastRunAt ? `Scan ${esc(a.lastRunAt.slice(11, 19))}Z` : 'Idle'}${nextSec != null && a.enabled ? ` · Next <span class="momoCountdown" data-next="${esc(a.nextRunAt)}">${nextSec}s</span>` : ''}</span>
+        </div>
+        ${a.lastError ? `<div class="small red">Err: ${esc(a.lastError)}</div>` : ''}
       </div>
     `
   }).join('')
@@ -807,129 +953,6 @@ function renderDrawer() {
         </tr>`).join('') || '<tr><td colspan="6" class="muted">No closed trades yet.</td></tr>'}
       </tbody></table>
     `
-  } else if (state.tab === 'agents') {
-    const ma = state.status?.momentumAgents || { items: [], activeCount: 0, totalRuns: 0, totalAlerts: 0, minIgnitionScore: 65, tradeMinScore: 76, quantFastTrackScore: 84, totalSessionNetPnl: 0 }
-    const items = ma.items || []
-    const indices = items.filter((i) => i.type === 'index')
-    const commodities = items.filter((i) => i.type !== 'index')
-    const sessPnl = Number(ma.totalSessionNetPnl) || 0
-    const allTimePnl = Number(ma.totalAllTimeNetPnl) || 0
-    const renderAgentCard = (a) => {
-      const r = a.lastResult || {}
-      const ai = r.aiConfirm || null
-      const phase = r.phase || (a.enabled ? 'ARMED' : 'IDLE')
-      const dir = String(r.direction || 'neutral').toUpperCase()
-      const nextSec = a.nextRunAt ? Math.max(0, Math.round((Date.parse(a.nextRunAt) - Date.now()) / 1000)) : null
-      const pCls = phase === 'IGNITION' ? 'b-green' : phase === 'PRE_MOMENTUM' ? 'b-amber' : phase === 'COILING' ? 'b-blue' : 'b-muted'
-      const aiCls = !ai ? 'b-muted' : ai.verdict === 'APPROVE' ? 'b-green' : ai.verdict === 'VETO' ? 'b-red' : ai.verdict === 'CAUTION' || ai.verdict === 'PENDING' ? 'b-amber' : 'b-muted'
-      const sEff = Number(a.sessionEffectivePnl) || 0
-      const tEff = Number(a.totalEffectivePnl) || 0
-      const ts = r.tradeStatus || ''
-      const tsCls = ts.startsWith('EXECUTED') || ts.startsWith('HOLDING') ? 'b-green' : ts === 'AI_VETO' || ts.startsWith('SKIPPED') ? 'b-amber' : 'b-muted'
-      return `
-        <div style="background:#0b111c;border:1px solid ${a.enabled ? 'rgba(34,197,94,0.45)' : 'var(--border)'};border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <strong style="font-size:13.5px;cursor:pointer" onclick="selectSymbol('${a.symbol}')">${esc(a.symbol)}</strong>
-              <span class="badge ${a.enabled ? 'b-green' : 'b-muted'}">${a.enabled ? '1m ACTIVE' : 'STOPPED'}</span>
-              ${a.openPosition ? `<span class="badge b-blue">OPEN ${esc(a.openPosition.side.toUpperCase())} ${inr(a.openPosition.mtm)}</span>` : ''}
-              ${a.running ? '<span class="badge b-blue">SCANNING...</span>' : ''}
-            </div>
-            <div style="display:flex;gap:5px;flex-wrap:wrap">
-              <button class="btn ${a.autoTrade ? 'active' : ''}" style="padding:3px 8px;font-size:10.5px" onclick="toggleMomoAutoTrade('${a.symbol}', ${!a.autoTrade})" title="Auto-execute trades on Quant fast-track or AI confirmation">${a.autoTrade ? '🤖 Auto-Trade ON' : '🔔 Alerts Only'}</button>
-              <button class="btn ${a.enabled ? 'danger' : 'primary'}" style="padding:3px 9px;font-size:11px" onclick="toggleMomoAgent('${a.symbol}')">${a.enabled ? '⏹ Stop' : '▶ Start 1m'}</button>
-              <button class="btn" style="padding:3px 9px;font-size:11px" onclick="runMomoNow('${a.symbol}')" title="Run immediate 1m pre-momentum + LLM + Auto-Trade check">⚡ Scan</button>
-            </div>
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:var(--panel);border:1px solid var(--border);font-size:11.5px;flex-wrap:wrap">
-            <span>Since Running: <b class="mono ${sEff >= 0 ? 'green' : 'red'}">${inr(sEff)}</b> <span class="muted mono">(${a.sessionWins || 0}W/${a.sessionLosses || 0}L)</span></span>
-            <span class="muted">Overall: <b class="mono ${tEff >= 0 ? 'green' : 'red'}">${inr(tEff)}</b> <span class="mono">(${a.totalTrades || 0}T)</span></span>
-          </div>
-          ${a.openPosition ? renderTradeGaugeHtml(a.openPosition) : ''}
-          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-            <span class="badge ${pCls}">${esc(phase)}</span>
-            ${r.direction && r.direction !== 'neutral' ? `<span class="badge ${dir === 'LONG' ? 'b-green' : 'b-red'}">${dir}</span>` : ''}
-            ${r.ignitionScore != null ? `<span class="badge b-violet">Ignition ${r.ignitionScore}/100</span>` : ''}
-            ${ts && ts !== 'WATCHING' ? `<span class="badge ${tsCls}">${esc(ts)}</span>` : ''}
-            ${r.price != null ? `<span class="mono small">Spot ${fmt(r.price)}</span>` : ''}
-          </div>
-          ${r.triggerPrice != null ? `<div class="small mono muted">Trig <b>${fmt(r.triggerPrice)}</b> · SL <b class="red">${fmt(r.stopLoss)}</b> · T1 <b class="green">${fmt(r.target1)}</b> · T2 ${fmt(r.target2)} · R:R <b>${r.rewardToRisk ?? '—'}:1</b></div>` : ''}
-          ${r.optionPlan?.selected ? `<div class="small mono" style="padding:5px 8px;border-radius:6px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28)">
-            <b class="blue">${esc(r.optionPlan.selected.strikeName)}</b> (1L=${r.optionPlan.lotSize} · Δ ${r.optionPlan.selected.delta})<br/>
-            Opt Entry <b>₹${fmt(r.optionPlan.selected.estPremium)}</b> · Opt SL <b class="red">₹${fmt(r.optionPlan.selected.optionSlPrem)}</b> · Opt TP <b class="green">₹${fmt(r.optionPlan.selected.optionTpPrem)}</b> · Lot ${inr(r.optionPlan.selected.lotCost)}
-          </div>` : ''}
-          ${(r.nearestSupport || r.nearestResistance || r.slReason) ? `<div class="small" style="padding:6px 8px;border-radius:6px;background:var(--panel);border:1px solid var(--border);display:flex;flex-direction:column;gap:3px">
-            <div class="mono" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
-              <span class="green">Sup: ${r.nearestSupport ? `${esc(r.nearestSupport.source)} ${fmt(r.nearestSupport.price)}` : '—'}</span>
-              <span class="amber">Res: ${r.nearestResistance ? `${esc(r.nearestResistance.source)} ${fmt(r.nearestResistance.price)}` : '—'}</span>
-              ${r.volumeProfile?.poc != null ? `<span class="muted">POC ${fmt(r.volumeProfile.poc)}</span>` : ''}
-            </div>
-            ${r.slReason ? `<div class="muted">SL Rule: <span class="mono">${esc(r.slReason)}</span>${r.tpReason ? ` · ${esc(r.tpReason)}` : ''}</div>` : ''}
-            ${(r.supplyDemandZones || []).length ? `<div style="display:flex;gap:4px;flex-wrap:wrap">${r.supplyDemandZones.slice(0, 3).map((z) => `<span class="badge ${z.type === 'DEMAND' ? 'b-green' : 'b-red'}">${esc(z.type)} ${fmt(z.low)}–${fmt(z.high)}${z.volRatio ? ` (${z.volRatio}x vol)` : ''}</span>`).join('')}</div>` : ''}
-          </div>` : ''}
-          ${(r.signals || []).length ? `<div style="display:flex;gap:4px;flex-wrap:wrap">${r.signals.slice(0, 5).map((sg) => `<span class="badge b-muted">${esc(sg)}</span>`).join('')}</div>` : '<div class="small muted">Click Start 1m or Scan Now to inspect 1-minute coil &amp; momentum.</div>'}
-          ${ai ? `<div style="padding:7px 9px;border-radius:7px;background:var(--panel);border:1px solid var(--border2)" class="small">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:3px">
-              <span><b>LLM Confirm:</b> <span class="badge ${aiCls}">${esc(ai.verdict)}</span></span>
-              <span class="mono muted">${esc(ai.model || 'quant')}${ai.latencyMs ? ` · ${ai.latencyMs}ms` : ''}</span>
-            </div>
-            <div>${esc(ai.thesis || '')}</div>
-            ${ai.invalidation ? `<div class="muted mono" style="margin-top:2px">Invalidation: ${esc(ai.invalidation)}</div>` : ''}
-          </div>` : ''}
-          <div class="small muted mono" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
-            <span>Scans:${a.runsCount || 0} · Trades:${a.tradesExecuted || 0} · Alerts:${a.alertsSent || 0}</span>
-            <span>${a.lastRunAt ? `Last ${esc(a.lastRunAt.slice(11, 19))}Z` : 'Never'}${nextSec != null ? ` · Next <span class="momoCountdown" data-next="${esc(a.nextRunAt)}">${nextSec}s</span>` : ''}</span>
-          </div>
-          ${a.lastError ? `<div class="small red">Err: ${esc(a.lastError)}</div>` : ''}
-        </div>
-      `
-    }
-    body.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;padding:11px 13px;background:#0b111c;border:1px solid var(--border2);border-radius:9px">
-        <div>
-          <div class="small muted">Agents P&amp;L Since Running (${ma.sessionStartedAt ? esc(ma.sessionStartedAt.slice(0, 16).replace('T', ' ')) + 'Z' : '—'})</div>
-          <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-top:2px">
-            <span class="mono ${sessPnl >= 0 ? 'green' : 'red'}" style="font-size:20px;font-weight:800">${sessPnl >= 0 ? '+' : ''}${inr(sessPnl)}</span>
-            <span class="small muted mono">Realized: <b>${inr(ma.totalSessionRealizedPnl || 0)}</b> · Open MTM: <b class="${(ma.totalOpenMtm || 0) >= 0 ? 'green' : 'red'}">${inr(ma.totalOpenMtm || 0)}</b> · ${ma.totalSessionWins || 0}W/${ma.totalSessionLosses || 0}L (${ma.totalSessionTrades || 0}T)</span>
-            <span class="small muted mono">All-Time: <b class="${allTimePnl >= 0 ? 'green' : 'red'}">${inr(allTimePnl)}</b></span>
-          </div>
-        </div>
-        <button class="btn" style="padding:5px 10px;font-size:11px" onclick="resetMomoSessionPnl()">↺ Reset Session P&amp;L</button>
-      </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:#0b111c;border:1px solid var(--border2);border-radius:9px">
-        <div>
-          <div style="font-weight:700;font-size:13px">Per-Symbol 1-Minute Pre-Momentum Algo Agents</div>
-          <div class="small muted">Runs every 60s · Auto-trades on AI approval or Quant 100% Fast-Track (delayed/offline AI runs async without blocking entry).</div>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <label class="small muted">Alert:
-            <select class="input" style="padding:4px 6px;font-size:11px;margin-left:3px" onchange="setMomoSettings({ minIgnitionScore: Number(this.value) })">
-              ${[55, 60, 65, 70, 75].map((v) => `<option value="${v}" ${(ma.minIgnitionScore || 65) === v ? 'selected' : ''}>${v}+</option>`).join('')}
-            </select>
-          </label>
-          <label class="small muted">Trade:
-            <select class="input" style="padding:4px 6px;font-size:11px;margin-left:3px" onchange="setMomoSettings({ tradeMinScore: Number(this.value) })">
-              ${[70, 74, 76, 80, 84].map((v) => `<option value="${v}" ${(ma.tradeMinScore || 76) === v ? 'selected' : ''}>${v}+</option>`).join('')}
-            </select>
-          </label>
-          <label class="small muted">Quant 100%:
-            <select class="input" style="padding:4px 6px;font-size:11px;margin-left:3px" onchange="setMomoSettings({ quantFastTrackScore: Number(this.value) })">
-              ${[80, 84, 88, 92].map((v) => `<option value="${v}" ${(ma.quantFastTrackScore || 84) === v ? 'selected' : ''}>${v}+</option>`).join('')}
-            </select>
-          </label>
-          <button class="btn primary" style="padding:5px 11px;font-size:11.5px" onclick="bulkMomoAgents('start_all')">▶ Start All Open</button>
-          <button class="btn danger" style="padding:5px 11px;font-size:11.5px" onclick="bulkMomoAgents('stop_all')">⏹ Stop All</button>
-        </div>
-      </div>
-      <div class="small muted" style="margin-bottom:6px">Indian Indices (${indices.length})</div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:10px;margin-bottom:14px">
-        ${indices.map(renderAgentCard).join('')}
-      </div>
-      <div class="small muted" style="margin-bottom:6px">Commodities (${commodities.length})</div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:10px">
-        ${commodities.map(renderAgentCard).join('')}
-      </div>
-    `
   } else if (state.tab === 'brain') {
     const pb = state.playbook || { playbook: [], shadows: [], calibration: {} }
     const brain = state.status?.aiBrain || {}
@@ -1059,7 +1082,11 @@ async function loadChart() {
   const data = await api(`/api/bars?symbol=${encodeURIComponent(state.symbol)}&tf=${encodeURIComponent(state.tf)}`)
   state.barsData = data
   const row = state.scanner.find((s) => s.symbol === state.symbol)
+  const maSymTop = (state.status?.momentumAgents?.items || []).find((x) => x.symbol === state.symbol)
   document.getElementById('chartSymTitle').textContent = state.symbol
+  const clp = document.getElementById('chartLivePrice')
+  const chartPx = maSymTop?.livePrice ?? row?.lastPrice ?? data.bars?.slice(-1)?.[0]?.close ?? null
+  if (clp) clp.textContent = chartPx != null ? `${fmt(chartPx)} ${row?.currency || maSymTop?.currency || ''}`.trim() : ''
   const mb = document.getElementById('mktBadge')
   const mkt = data.market || {}
   const isOpen = mkt.status ? mkt.status === 'open' : row?.marketStatus === 'open'
@@ -1149,20 +1176,23 @@ async function refreshAll() {
     state.traces = tr.traces || []
   }
 
+  for (const s of state.scanner) noteLivePrice(s.symbol, s.lastPrice)
+  for (const a of (state.status?.momentumAgents?.items || [])) {
+    if (a.livePrice != null) noteLivePrice(a.symbol, a.livePrice)
+  }
+
   renderHeader()
   renderKpis()
-  renderScanner()
+  renderAgentBoard()
   renderSideRail()
   renderDrawer()
   await loadChart()
 }
 
-window.selectSymbol = (sym) => { state.symbol = sym; renderHeader(); renderScanner(); renderSideRail(); loadChart() }
+window.setAgentFilter = (f) => { state.agentFilter = f; renderAgentBoard() }
+window.selectSymbol = (sym) => { state.symbol = sym; renderHeader(); renderAgentBoard(); renderSideRail(); loadChart() }
 window.openAgentsTab = () => {
-  state.tab = 'agents'
-  document.querySelectorAll('#drawerTabs .tabBtn').forEach((x) => x.classList.toggle('active', x.dataset.tab === 'agents'))
-  renderDrawer()
-  document.getElementById('drawerTabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  document.getElementById('agentBoardCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 window.toggleMomoAgent = async (sym) => {
   if (!sym) return
@@ -1371,38 +1401,59 @@ es.addEventListener('alert', (ev) => {
 es.addEventListener('tick', (ev) => {
   try {
     const t = JSON.parse(ev.data)
+    let touchedBoard = false
     let touchedPositions = false
+    if (t.livePrices && typeof t.livePrices === 'object') {
+      for (const [sym, px] of Object.entries(t.livePrices)) {
+        noteLivePrice(sym, px)
+        const sr = (state.scanner || []).find((x) => x.symbol === sym)
+        if (sr) sr.lastPrice = px
+        const ma = (state.status?.momentumAgents?.items || []).find((x) => x.symbol === sym)
+        if (ma) ma.livePrice = px
+      }
+      touchedBoard = true
+    }
     if (Array.isArray(t.livePositions) && state.portfolio) {
       state.portfolio.positions = t.livePositions
-      const map = new Map(t.livePositions.map((p) => [p.symbol, p]))
-      for (const s of (state.scanner || [])) {
-        const lp = map.get(s.symbol)
-        if (lp?.currentPrice != null) s.lastPrice = lp.currentPrice
+      for (const lp of t.livePositions) {
+        if (lp.currentPrice != null) {
+          noteLivePrice(lp.symbol, lp.currentPrice)
+          const sr = (state.scanner || []).find((x) => x.symbol === lp.symbol)
+          if (sr) sr.lastPrice = lp.currentPrice
+        }
       }
       touchedPositions = true
+      touchedBoard = true
     }
     if (t.momentumAgents && state.status) {
       state.status.momentumAgents = t.momentumAgents
+      for (const a of (t.momentumAgents.items || [])) {
+        if (a.livePrice != null) noteLivePrice(a.symbol, a.livePrice)
+      }
       if (state.portfolio?.positions?.length) {
         const mMap = new Map((t.momentumAgents.items || []).filter((i) => i.openPosition).map((i) => [i.symbol, i.openPosition]))
         state.portfolio.positions = state.portfolio.positions.map((p) => {
           const mp = mMap.get(p.symbol)
           return mp ? { ...p, ...mp } : p
         })
-        for (const s of (state.scanner || [])) {
-          const mp = mMap.get(s.symbol)
-          if (mp?.currentPrice != null) s.lastPrice = mp.currentPrice
-        }
         touchedPositions = true
       }
+      touchedBoard = true
+    }
+    if (touchedBoard) {
+      const selMa = (state.status?.momentumAgents?.items || []).find((x) => x.symbol === state.symbol)
+      const selSc = (state.scanner || []).find((x) => x.symbol === state.symbol)
+      const clp = document.getElementById('chartLivePrice')
+      const cpx = selMa?.openPosition?.currentPrice ?? selMa?.livePrice ?? selSc?.lastPrice
+      if (clp && cpx != null) clp.textContent = `${fmt(cpx)} ${selSc?.currency || selMa?.currency || ''}`.trim()
       renderHeader()
-      renderScanner()
+      renderAgentBoard()
     }
     if (touchedPositions) {
       renderKpis()
       renderSideRail()
     }
-    if (state.tab === 'agents' || (state.tab === 'trades' && touchedPositions)) renderDrawer()
+    if (state.tab === 'trades' && touchedPositions) renderDrawer()
   } catch {}
 })
 
@@ -1421,7 +1472,8 @@ setInterval(() => {
 async function scheduleFastRefresh() {
   try { await refreshAll() } catch (e) { if (!state.status) showError(e.message) }
   const hasOpen = Boolean((state.portfolio?.positions?.length > 0) || (state.status?.momentumAgents?.items || []).some((a) => a.openPosition))
-  setTimeout(scheduleFastRefresh, hasOpen ? 5000 : 15000)
+  const hasActiveOpenMkt = Boolean((state.status?.momentumAgents?.items || []).some((a) => a.enabled && a.marketStatus === 'open'))
+  setTimeout(scheduleFastRefresh, (hasOpen || hasActiveOpenMkt) ? 5000 : 15000)
 }
 scheduleFastRefresh()
   </script>

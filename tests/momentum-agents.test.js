@@ -243,7 +243,11 @@ await test('Agent auto-trades on Quant 100% Fast-Track even when AI delays, deli
     assert.equal(rFast.agent.lastResult.aiConfirm.verdict, 'PENDING')
     const openPos = store.getPosition('GOLD')
     assert.ok(openPos && openPos.status === 'long', 'open position should exist right after fast-track')
-    assert.equal(agent.momentumAgents.getStatus().items[0].openPosition.side, 'long')
+    const goldItem = agent.momentumAgents.getStatus().items[0]
+    assert.equal(goldItem.openPosition.side, 'long')
+    assert.ok(goldItem.livePrice > 0 && goldItem.openPosition.currentPrice > 0)
+    assert.ok(Number.isFinite(goldItem.openPosition.distToTp) && Number.isFinite(goldItem.openPosition.distToSl))
+    assert.ok(goldItem.openPosition.entryAnchorPct > 0 && goldItem.openPosition.barFillPct >= 0)
 
     // 2) Wait for delayed AI to arrive asynchronously and confirm
     await new Promise((r) => setTimeout(r, 260))
