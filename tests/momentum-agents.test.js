@@ -396,4 +396,34 @@ await test('MomentumAgentManager arms PRE_MOMENTUM trigger, picks trade when liv
   }
 })
 
+await test('MomentumAgentManager blocks starting during holidays/closed hours and Store persists uiLayout.agentOrder', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'momo-closed-layout-'))
+  try {
+    const store = new Store(path.join(dir, 'state.json'))
+    const cfg = {
+      symbols: [
+        {
+          id: 'NIFTY50', type: 'index', currency: 'INR',
+          hours: { open: '09:15', close: '15:30', tz: '+05:30' },
+          holidays: ['2026-12-10']
+        }
+      ],
+      monitoring: { skipOutsideHours: true }
+    }
+    const mgr = new MomentumAgentManager({ config: cfg, store, provider: {} })
+    const blocked = await mgr.startSymbol('NIFTY50', { now: new Date('2026-12-10T05:00:00.000Z'), runNow: false })
+    assert.equal(blocked.ok, false)
+    assert.equal(blocked.blocked, true)
+    assert.equal(blocked.marketLabel, 'HOLIDAY')
+    assert.ok(blocked.error.includes('non-working hours or holidays'))
+
+    store.setRuntime({ uiLayout: { agentOrder: ['GOLD', 'NIFTY50'] } })
+    const store2 = new Store(path.join(dir, 'state.json'))
+    assert.deepEqual(store2.getRuntime().uiLayout.agentOrder, ['GOLD', 'NIFTY50'])
+    mgr.stopAllTimers()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 console.log(`\n${passed} momentum-agent tests passed`)

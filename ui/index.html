@@ -105,6 +105,11 @@
     .agentCard.activeAgent { border-color: rgba(34, 197, 94, 0.5); }
     .agentCard.armed { border-color: rgba(245, 158, 11, 0.72); box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.22); }
     .agentCard.selected { border-color: var(--blue) !important; background: #101a2c; box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 8px 24px rgba(2, 132, 199, 0.16); }
+    .agentCard.dragging { opacity: 0.45; transform: scale(0.98); }
+    .agentCard.dragOver { border-color: #a78bfa !important; box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.35); }
+    .dragHandle { cursor: grab; color: var(--muted); font-size: 13px; padding: 0 3px; user-select: none; line-height: 1; }
+    .dragHandle:active { cursor: grabbing; }
+    .btn.disabledLook { opacity: 0.42; cursor: not-allowed; }
     .liveTickerPrice { font-size: 18px; font-weight: 800; letter-spacing: -0.01em; transition: color 0.25s ease; }
     .liveTickerPrice.tickUp { color: #4ade80; }
     .liveTickerPrice.tickDown { color: #f87171; }
@@ -165,15 +170,15 @@
     .tgHead { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; }
     .tgBarWrap { position: relative; height: 12px; display: flex; align-items: center; margin: 2px 0; }
     .tgTrack {
-      position: relative; width: 100%; height: 7px; border-radius: 999px;
+      position: relative; width: 100%; height: 8px; border-radius: 999px;
       background: #172033; overflow: hidden; border: 1px solid rgba(148, 163, 184, 0.16);
     }
-    .tgZoneSl { position: absolute; top: 0; bottom: 0; left: 0; background: rgba(239, 68, 68, 0.14); }
-    .tgZoneTp { position: absolute; top: 0; bottom: 0; right: 0; background: rgba(34, 197, 94, 0.12); }
-    .tgFill { position: absolute; top: 0; bottom: 0; transition: left 0.35s ease, width 0.35s ease; }
+    .tgZoneSl { position: absolute; top: 0; bottom: 0; left: 0; width: 50%; background: rgba(239, 68, 68, 0.12); }
+    .tgZoneTp { position: absolute; top: 0; bottom: 0; left: 50%; width: 50%; background: rgba(34, 197, 94, 0.10); }
+    .tgFill { position: absolute; top: 0; bottom: 0; transition: left 0.35s ease, width 0.35s ease, background 0.25s ease; }
     .tgEntryPin {
-      position: absolute; top: -2px; bottom: -2px; width: 2px;
-      background: #e2e8f0; opacity: 0.75; transform: translateX(-50%); z-index: 2;
+      position: absolute; top: -2px; bottom: -2px; left: 50%; width: 2px;
+      background: #e2e8f0; opacity: 0.85; transform: translateX(-50%); z-index: 2;
     }
     .tgPricePin {
       position: absolute; top: 50%; width: 11px; height: 11px; border-radius: 50%;
@@ -230,8 +235,11 @@
       <div id="agentBoardGrid" class="agentGrid"></div>
     </div>
 
-    <!-- Selected Agent Chart + Decision Workspace (Directly Under Agent Board) -->
-    <div class="workspace" id="chartWorkspace">
+    <!-- Shown when no running agent is selected -->
+    <div id="chartCollapsedHint" class="card small muted" style="display:none;padding:10px 14px;text-align:center"></div>
+
+    <!-- Selected Running Agent Chart + Decision Workspace (Directly Under Agent Board) -->
+    <div class="workspace" id="chartWorkspace" style="display:none">
       <div class="card">
         <div class="chartToolbar">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -394,8 +402,53 @@ const state = {
   backtest: null,
   unreadAlerts: 0,
   agentFilter: 'all',
+  agentOrder: (() => { try { return JSON.parse(localStorage.getItem('tradingAgentOrder') || '[]') } catch { return [] } })(),
+  draggedSymbol: null,
   prevPrices: {},
   priceFlashes: {}
+}
+
+function getOrderedAgents(items = []) {
+  const order = Array.isArray(state.agentOrder) && state.agentOrder.length ? state.agentOrder : []
+  if (!order.length) return items
+  const rank = new Map(order.map((sym, i) => [sym, i]))
+  return [...items].sort((a, b) => {
+    const ra = rank.has(a.symbol) ? rank.get(a.symbol) : 999
+    const rb = rank.has(b.symbol) ? rank.get(b.symbol) : 999
+    return ra - rb
+  })
+}
+
+function isChartEligible(symbolId = state.symbol) {
+  if (!symbolId) return false
+  const ma = (state.status?.momentumAgents?.items || []).find((x) => x.symbol === symbolId)
+  const hasPos = Boolean(ma?.openPosition || (state.portfolio?.positions || []).some((p) => p.symbol === symbolId))
+  return Boolean(ma?.enabled || hasPos)
+}
+
+function syncChartVisibility() {
+  const ws = document.getElementById('chartWorkspace')
+  const hint = document.getElementById('chartCollapsedHint')
+  const maItems = state.status?.momentumAgents?.items || []
+  const selMa = maItems.find((x) => x.symbol === state.symbol)
+  const eligible = isChartEligible(state.symbol)
+  if (ws) ws.style.display = eligible ? 'grid' : 'none'
+  if (hint) {
+    if (eligible) {
+      hint.style.display = 'none'
+    } else {
+      const activeCount = maItems.filter((x) => x.enabled || x.openPosition).length
+      hint.style.display = 'block'
+      hint.innerHTML = activeCount > 0
+        ? `📊 Chart hidden for idle/closed <b>${esc(state.symbol || '')}</b> — click a running <b>1m ON</b> agent card above to view its live chart.`
+        : '📊 Chart hidden because no agent is currently running. Start any open-market <b>▶ 1m</b> agent above to display its live chart.'
+    }
+  }
+  if (eligible && priceChart) {
+    const host = document.getElementById('chartHost')
+    if (host && host.clientWidth > 0) priceChart.applyOptions({ width: host.clientWidth })
+  }
+  return eligible
 }
 
 function noteLivePrice(sym, px) {
@@ -558,7 +611,7 @@ function renderAgentBoard() {
   if (!ctrlEl || !gridEl) return
 
   const ma = state.status?.momentumAgents || { items: [], activeCount: 0, minIgnitionScore: 65, tradeMinScore: 76, quantFastTrackScore: 84, totalSessionNetPnl: 0 }
-  const items = ma.items || []
+  const items = getOrderedAgents(ma.items || [])
   const scanMap = new Map((state.scanner || []).map((s) => [s.symbol, s]))
   const posMap = new Map((state.portfolio?.positions || []).map((p) => [p.symbol, p]))
   const fSym = state.status?.focusSymbol || null
@@ -568,6 +621,8 @@ function renderAgentBoard() {
   const openTradesCount = posMap.size
   const idxCount = items.filter((i) => i.type === 'index').length
   const comCount = items.filter((i) => i.type !== 'index').length
+  const eq = Number(state.portfolio?.equity) || 0
+  const sessPct = eq > 0 ? Math.round((sessPnl / eq) * 10000) / 100 : null
 
   const filtered = items.filter((a) => {
     if (state.agentFilter === 'index') return a.type === 'index'
@@ -584,10 +639,10 @@ function renderAgentBoard() {
           <h3 class="cardTitle" style="font-size:14.5px">⚡ Agents &amp; Live Markets Board</h3>
           <span class="badge ${ma.activeCount > 0 ? 'b-green' : 'b-muted'}">${ma.activeCount || 0} Active (1m)</span>
           ${openTradesCount > 0 ? `<span class="badge b-blue">${openTradesCount} Open Trade${openTradesCount > 1 ? 's' : ''}</span>` : ''}
-          <span class="small muted">Click any agent card to inspect its live chart below</span>
+          <span class="small muted">Drag cards (⋮⋮) or use ◀/▶ to save layout · Running agent cards show chart below</span>
         </div>
         <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-top:5px">
-          <span class="small muted">Since Running: <b class="mono ${sessPnl >= 0 ? 'green' : 'red'}" style="font-size:14px">${sessPnl >= 0 ? '+' : ''}${inr(sessPnl)}</b></span>
+          <span class="small muted">Made From Start${ma.sessionStartedAt ? ` (${esc(ma.sessionStartedAt.slice(5, 16).replace('T', ' '))}Z)` : ''}: <b class="mono ${sessPnl >= 0 ? 'green' : 'red'}" style="font-size:14px">${sessPnl >= 0 ? '+' : ''}${inr(sessPnl)}${sessPct != null ? ` (${sessPct >= 0 ? '+' : ''}${fmt(sessPct, 2)}%)` : ''}</b></span>
           <span class="small muted mono">Realized: <b>${inr(ma.totalSessionRealizedPnl || 0)}</b> · Open MTM: <b class="${(ma.totalOpenMtm || 0) >= 0 ? 'green' : 'red'}">${inr(ma.totalOpenMtm || 0)}</b> · ${ma.totalSessionWins || 0}W/${ma.totalSessionLosses || 0}L (${ma.totalSessionTrades || 0}T)</span>
           <span class="small muted mono">All-Time: <b class="${allTimePnl >= 0 ? 'green' : 'red'}">${inr(allTimePnl)}</b></span>
         </div>
@@ -616,7 +671,8 @@ function renderAgentBoard() {
         </label>
         <button class="btn primary" style="padding:4px 10px;font-size:11px" onclick="bulkMomoAgents('start_all')">▶ Start All Open</button>
         <button class="btn danger" style="padding:4px 10px;font-size:11px" onclick="bulkMomoAgents('stop_all')">⏹ Stop All</button>
-        <button class="btn" style="padding:4px 9px;font-size:11px" onclick="resetMomoSessionPnl()" title="Reset Since Running P&L">↺ Reset P&amp;L</button>
+        <button class="btn" style="padding:4px 9px;font-size:11px" onclick="resetMomoSessionPnl()" title="Reset Made-From-Start P&L">↺ Reset P&amp;L</button>
+        ${(state.agentOrder || []).length ? `<button class="btn" style="padding:4px 9px;font-size:11px" onclick="resetAgentLayout()" title="Restore default card order">↺ Order</button>` : ''}
       </div>
     </div>
   `
@@ -638,6 +694,7 @@ function renderAgentBoard() {
     const mktStatus = a.marketStatus || s.marketStatus || 'closed'
     const isOpen = mktStatus === 'open'
     const mktLabel = a.marketLabel || s.marketLabel || (isOpen ? 'OPEN' : 'CLOSED')
+    const canShowChart = Boolean(a.enabled || openPos)
     const livePx = openPos?.currentPrice ?? a.livePrice ?? r.price ?? s.lastPrice ?? null
     const flashCls = state.priceFlashes[a.symbol] || ''
     const chgPct = s.change1hPct
@@ -648,30 +705,48 @@ function renderAgentBoard() {
     const pCls = phase === 'IGNITION' ? 'b-green' : phase === 'PRE_MOMENTUM' ? 'b-amber' : phase === 'COILING' ? 'b-blue' : mktLabel === 'HOLIDAY' ? 'b-amber' : 'b-muted'
     const aiCls = !ai ? 'b-muted' : ai.verdict === 'APPROVE' ? 'b-green' : ai.verdict === 'VETO' ? 'b-red' : ai.verdict === 'CAUTION' || ai.verdict === 'PENDING' ? 'b-amber' : 'b-muted'
     const sEff = Number(a.sessionEffectivePnl) || 0
+    const sRet = Number(a.sessionReturnPct) || 0
     const tEff = Number(a.totalEffectivePnl) || 0
     const ts = r.tradeStatus || ''
     const tsCls = ts.startsWith('EXECUTED') || ts.startsWith('HOLDING') ? 'b-green' : ts === 'AI_VETO' || ts.startsWith('SKIPPED') ? 'b-amber' : 'b-muted'
     const armed = isOpen && (phase === 'IGNITION' || phase === 'PRE_MOMENTUM' || s.armedSetup)
-    const dim = !isOpen && !isSelected && !openPos ? 0.8 : 1
+    const closedReason = mktLabel === 'HOLIDAY' ? 'Exchange Holiday' : mktLabel === 'WEEKEND' ? 'Weekend Closed' : 'Outside Working Hours'
+    const dim = !isOpen && !isSelected && !openPos ? 0.84 : 1
 
     return `
-      <div class="agentCard ${isSelected ? 'selected' : ''} ${armed ? 'armed' : ''} ${a.enabled ? 'activeAgent' : ''}" style="opacity:${dim}" onclick="selectSymbol('${a.symbol}')">
+      <div class="agentCard ${isSelected && canShowChart ? 'selected' : ''} ${armed ? 'armed' : ''} ${a.enabled ? 'activeAgent' : ''}"
+           style="opacity:${dim}"
+           draggable="true"
+           data-symbol="${esc(a.symbol)}"
+           ondragstart="onAgentDragStart(event, '${a.symbol}')"
+           ondragover="onAgentDragOver(event)"
+           ondragleave="onAgentDragLeave(event)"
+           ondrop="onAgentDrop(event, '${a.symbol}')"
+           ondragend="onAgentDragEnd(event)"
+           onclick="selectSymbol('${a.symbol}')">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+            <span class="dragHandle" title="Drag card to reorder & save layout" onclick="event.stopPropagation()">⋮⋮</span>
             <strong style="font-size:14px">${esc(a.symbol)}</strong>
-            <span class="badge ${isOpen ? 'b-green' : mktLabel === 'HOLIDAY' ? 'b-amber' : 'b-muted'}">${esc(mktLabel)}</span>
+            <span class="badge ${isOpen ? 'b-green' : mktLabel === 'HOLIDAY' ? 'b-amber' : 'b-muted'}">${isOpen ? 'OPEN' : `🔒 ${esc(mktLabel)}`}</span>
             <span class="badge ${a.enabled ? 'b-green' : 'b-muted'}">${a.enabled ? '1m ON' : 'OFF'}</span>
             ${isFocused ? '<span class="badge b-violet">🎯 FOCUS</span>' : ''}
             ${a.running ? '<span class="badge b-blue">SCANNING…</span>' : ''}
-            ${isSelected ? '<span class="badge b-blue">📊 CHART</span>' : ''}
+            ${isSelected && canShowChart ? '<span class="badge b-blue">📊 CHART</span>' : ''}
           </div>
-          <div style="display:flex;gap:4px;flex-wrap:wrap" onclick="event.stopPropagation()">
+          <div style="display:flex;gap:3px;flex-wrap:wrap" onclick="event.stopPropagation()">
+            <button class="btn" style="padding:2px 5px;font-size:10px" onclick="moveAgentStep('${a.symbol}', -1)" title="Move left">◀</button>
+            <button class="btn" style="padding:2px 5px;font-size:10px" onclick="moveAgentStep('${a.symbol}', 1)" title="Move right">▶</button>
             <button class="btn ${a.autoTrade ? 'active' : ''}" style="padding:2px 7px;font-size:10.5px" onclick="toggleMomoAutoTrade('${a.symbol}', ${!a.autoTrade})" title="Auto-execute on AI confirm or Quant 100%">${a.autoTrade ? '🤖 Auto' : '🔔 Alert'}</button>
-            <button class="btn ${a.enabled ? 'danger' : 'primary'}" style="padding:2px 8px;font-size:10.5px" onclick="toggleMomoAgent('${a.symbol}')">${a.enabled ? '⏹ Stop' : '▶ 1m'}</button>
-            <button class="btn" style="padding:2px 7px;font-size:10.5px" onclick="runMomoNow('${a.symbol}')" title="Run immediate 1m scan">⚡</button>
+            <button class="btn ${!isOpen && !a.enabled ? 'disabledLook' : (a.enabled ? 'danger' : 'primary')}" style="padding:2px 8px;font-size:10.5px" onclick="toggleMomoAgent('${a.symbol}')" title="${!isOpen && !a.enabled ? `Market ${mktLabel}: do not start outside working hours / holidays` : 'Start or stop 1m agent'}">${a.enabled ? '⏹ Stop' : (isOpen ? '▶ 1m' : '🔒 Closed')}</button>
+            <button class="btn ${!isOpen ? 'disabledLook' : ''}" style="padding:2px 7px;font-size:10.5px" onclick="runMomoNow('${a.symbol}')" title="${isOpen ? 'Run immediate 1m scan' : `${closedReason} — scanning disabled`}">⚡</button>
             <button class="btn ${isFocused ? 'active' : ''}" style="padding:2px 6px;font-size:10.5px" onclick="toggleFocus('${a.symbol}')" title="Lock dedicated focus">🎯</button>
           </div>
         </div>
+
+        ${!isOpen ? `<div class="small" style="padding:5px 8px;border-radius:6px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.28);color:#fcd34d">
+          🔒 <b>${esc(closedReason)}</b> — Do not start now (${esc(a.nextOpenText || s.nextOpenText || 'Opens next session')})
+        </div>` : ''}
 
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
           <div style="display:flex;align-items:baseline;gap:6px">
@@ -689,8 +764,8 @@ function renderAgentBoard() {
         </div>
 
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;background:var(--panel);border:1px solid var(--border);font-size:11px;flex-wrap:wrap">
-          <span>Running: <b class="mono ${sEff >= 0 ? 'green' : 'red'}">${inr(sEff)}</b> <span class="muted mono">(${a.sessionWins || 0}W/${a.sessionLosses || 0}L)</span></span>
-          <span class="muted">Overall: <b class="mono ${tEff >= 0 ? 'green' : 'red'}">${inr(tEff)}</b> <span class="mono">(${a.totalTrades || 0}T)</span></span>
+          <span>Made Since Start${a.startedAt ? ` <span class="muted">(${esc(a.startedAt.slice(11, 16))}Z)</span>` : ''}: <b class="mono ${sEff >= 0 ? 'green' : 'red'}">${sEff >= 0 ? '+' : ''}${inr(sEff)}</b> <span class="muted mono">(${sRet >= 0 ? '+' : ''}${fmt(sRet, 2)}% · ${a.sessionWins || 0}W/${a.sessionLosses || 0}L)</span></span>
+          <span class="muted">Overall: <b class="mono ${tEff >= 0 ? 'green' : 'red'}">${tEff >= 0 ? '+' : ''}${inr(tEff)}</b> <span class="mono">(${a.totalTrades || 0}T)</span></span>
         </div>
 
         ${openPos ? renderTradeGaugeHtml(openPos) : ''}
@@ -712,8 +787,8 @@ function renderAgentBoard() {
         </div>` : ''}
 
         <div class="small muted mono" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
-          <span>${isOpen ? `Scans:${a.runsCount || 0} · Trades:${a.tradesExecuted || 0}` : esc(a.nextOpenText || s.nextOpenText || 'Market Closed')}</span>
-          <span>${a.lastRunAt ? `Scan ${esc(a.lastRunAt.slice(11, 19))}Z` : 'Idle'}${nextSec != null && a.enabled ? ` · Next <span class="momoCountdown" data-next="${esc(a.nextRunAt)}">${nextSec}s</span>` : ''}</span>
+          <span>${isOpen ? `Scans:${a.runsCount || 0} · Trades:${a.tradesExecuted || 0}${r.slReason ? ` · ${esc(r.slReason.slice(0, 26))}` : ''}` : esc(a.nextOpenText || s.nextOpenText || 'Market Closed')}</span>
+          <span>${a.lastRunAt ? `Scan ${esc(a.lastRunAt.slice(11, 19))}Z` : 'Idle'}${nextSec != null && a.enabled ? ` · Next <span class="momoCountdown" data-next="${esc(a.nextRunAt)}">${nextSec}s</span>` : (canShowChart ? ' · 📊 Chart Active' : '')}</span>
         </div>
         ${a.lastError ? `<div class="small red">Err: ${esc(a.lastError)}</div>` : ''}
       </div>
@@ -729,14 +804,18 @@ function renderTradeGaugeHtml(pos, { compact = false } = {}) {
   const tp = Number(pos.takeProfit)
   const hasLive = Boolean(pos.hasLivePrice ?? (Number(pos.currentPrice ?? pos.lastClose) > 0))
   const cur = Number(pos.currentPrice ?? pos.lastClose ?? entry)
-  const anchor = Number.isFinite(Number(pos.entryAnchorPct)) ? Number(pos.entryAnchorPct) : 50
-  const fill = Number.isFinite(Number(pos.barFillPct)) ? Number(pos.barFillPct) : anchor
-  const fav = fill >= anchor
-  const fillLeft = Math.min(anchor, fill)
-  const fillWidth = Math.max(2, Math.abs(fill - anchor))
-  const fillColor = fav ? 'linear-gradient(90deg, #10b981, #22c55e)' : 'linear-gradient(90deg, #ef4444, #f97316)'
-  const pinColor = fav ? '#22c55e' : '#ef4444'
-  const tone = pos.proximityTone || (fav ? 'green' : 'amber')
+
+  // Center-anchored (50%) dynamic bi-directional bar:
+  // Negative (thumbPct < 50): right edge anchored at 50%, stretches leftward in #ef4444
+  // Positive (thumbPct >= 50): left edge anchored at 50%, stretches rightward in #22c55e
+  const thumbPct = Math.max(0, Math.min(100, Number.isFinite(Number(pos.barFillPct)) ? Number(pos.barFillPct) : 50))
+  const isPositive = thumbPct >= 50
+  const fillLeft = isPositive ? 50 : thumbPct
+  const fillWidth = Math.max(1.5, Math.abs(thumbPct - 50))
+  const fillColor = isPositive ? '#22c55e' : '#ef4444'
+  const pinColor = isPositive ? '#22c55e' : '#ef4444'
+
+  const tone = pos.proximityTone || (isPositive ? 'green' : 'amber')
   const tagCls = tone === 'green' ? 'b-green' : tone === 'red' ? 'b-red' : tone === 'amber' ? 'b-amber' : tone === 'blue' ? 'b-blue' : 'b-muted'
   const movePts = Number(pos.moveFromEntry) || 0
   const moveSign = movePts >= 0 ? '+' : ''
@@ -746,15 +825,17 @@ function renderTradeGaugeHtml(pos, { compact = false } = {}) {
   const tpProg = Number(pos.tpProgressPct) || 0
   const distTp = Number(pos.distToTp)
   const distSl = Number(pos.distToSl)
-  const tpTxt = Number.isFinite(distTp)
-    ? (distTp <= 0 ? '🎯 Target Reached' : `${fmt(distTp)} pts (${pos.distToTpPct != null ? `${fmt(pos.distToTpPct, 2)}%` : '—'}) to TP`)
-    : '—'
-  const slTxt = Number.isFinite(distSl)
-    ? (distSl <= 0 ? '⚠ At SL' : `${fmt(distSl)} pts (${pos.distToSlPct != null ? `${fmt(pos.distToSlPct, 2)}%` : '—'}) cushion`)
-    : '—'
+  const maxLossInr = Number(pos.maxLossInr ?? pos.riskAmount)
+  const targetProfitInr = Number(pos.targetProfitInr)
+  const inrToTarget = Number(pos.inrToTarget)
+  const inrCushionToSl = Number(pos.inrCushionToSl)
+  const heldStr = pos.heldMinutes != null ? `⏱ ${pos.heldMinutes}m` : ''
+
+  const tpPtsTxt = Number.isFinite(distTp) ? (distTp <= 0 ? 'HIT' : `${fmt(distTp)} pts`) : '—'
+  const slPtsTxt = Number.isFinite(distSl) ? (distSl <= 0 ? 'AT SL' : `${fmt(distSl)} pts`) : '—'
   const progLabel = tpProg >= 0
-    ? `<span class="green">${fmt(tpProg, 1)}% toward TP</span>`
-    : `<span class="red">${fmt(Math.abs(tpProg), 1)}% toward SL</span>`
+    ? `<span class="green">${fmt(tpProg, 1)}% to TP</span>`
+    : `<span class="red">${fmt(Math.abs(tpProg), 1)}% to SL</span>`
 
   const optHtml = pos.optionEntryPrem ? `
     <div class="tgDistRow mono" style="padding-top:4px;border-top:1px dashed rgba(56,189,248,0.22);color:#bae6fd">
@@ -767,29 +848,31 @@ function renderTradeGaugeHtml(pos, { compact = false } = {}) {
       <div class="tgHead">
         <span class="mono">
           <span class="livePulse" style="margin-right:5px;background:${hasLive ? '#22c55e' : '#f59e0b'}"></span>
+          <span class="badge ${side === 'short' ? 'b-red' : 'b-green'}" style="margin-right:4px">${side.toUpperCase()}</span>
           <b>${fmt(cur)}</b>
           ${hasLive ? `<span class="${movePts >= 0 ? 'green' : 'red'}" style="margin-left:4px">${moveSign}${fmt(movePts)}</span>` : ''}
           ${Number.isFinite(rVal) ? `<span class="muted" style="margin-left:4px">(${rVal >= 0 ? '+' : ''}${fmt(rVal, 2)}R)</span>` : ''}
+          ${heldStr && !compact ? `<span class="muted" style="margin-left:5px">${heldStr}</span>` : ''}
         </span>
         <span style="display:flex;align-items:center;gap:5px">
-          ${Number.isFinite(mtmVal) ? `<b class="mono ${mtmVal >= 0 ? 'green' : 'red'}">${inr(mtmVal)}</b>` : ''}
+          ${Number.isFinite(mtmVal) ? `<b class="mono ${mtmVal >= 0 ? 'green' : 'red'}">${mtmVal >= 0 ? '+' : ''}${inr(mtmVal)}</b>` : ''}
           ${Number.isFinite(netVal) && !compact ? `<span class="small muted mono">(Net ${inr(netVal)})</span>` : ''}
-          <span class="badge ${tagCls}">${esc(pos.proximityTag || (side === 'short' ? 'SHORT' : 'LONG'))}</span>
+          <span class="badge ${tagCls}">${esc(pos.proximityTag || side.toUpperCase())}</span>
         </span>
       </div>
-      <div class="tgBarWrap" title="SL ${fmt(sl)} ← Entry ${fmt(entry)} → TP ${fmt(tp)}">
+      <div class="tgBarWrap" title="SL ${fmt(sl)} (-₹${fmt(maxLossInr, 0)}) ← Entry ${fmt(entry)} (50%) → TP ${fmt(tp)} (+₹${fmt(targetProfitInr, 0)})">
         <div class="tgTrack">
-          <div class="tgZoneSl" style="width:${anchor}%"></div>
-          <div class="tgZoneTp" style="width:${Math.max(0, 100 - anchor)}%"></div>
+          <div class="tgZoneSl"></div>
+          <div class="tgZoneTp"></div>
           <div class="tgFill" style="left:${fillLeft}%;width:${fillWidth}%;background:${fillColor}"></div>
         </div>
-        <div class="tgEntryPin" style="left:${anchor}%"></div>
-        <div class="tgPricePin" style="left:${fill}%;background:${pinColor};box-shadow:0 0 8px ${pinColor}"></div>
+        <div class="tgEntryPin"></div>
+        <div class="tgPricePin" style="left:${thumbPct}%;background:${pinColor};box-shadow:0 0 8px ${pinColor}"></div>
       </div>
       <div class="tgDistRow mono">
-        <span class="red">SL ${fmt(sl)} · ${esc(slTxt)}</span>
-        <span>${progLabel}</span>
-        <span class="green">TP ${fmt(tp)} · ${esc(tpTxt)}</span>
+        <span class="red">SL ${fmt(sl)}${Number.isFinite(maxLossInr) ? ` (-₹${fmt(maxLossInr, 0)})` : ''} · ${esc(slPtsTxt)}${Number.isFinite(inrCushionToSl) ? ` / ₹${fmt(inrCushionToSl, 0)} buf` : ''}</span>
+        <span>Ent ${fmt(entry)} · ${progLabel}</span>
+        <span class="green">TP ${fmt(tp)}${Number.isFinite(targetProfitInr) && targetProfitInr > 0 ? ` (+₹${fmt(targetProfitInr, 0)})` : ''} · ${esc(tpPtsTxt)}${Number.isFinite(inrToTarget) ? ` / ₹${fmt(inrToTarget, 0)} left` : ''}</span>
       </div>
       ${optHtml}
     </div>
@@ -1058,6 +1141,10 @@ function renderDrawer() {
 }
 
 async function loadChart() {
+  if (!syncChartVisibility()) {
+    if (state.symbol) renderSideRail()
+    return
+  }
   if (!state.symbol) return
   if (state.view === 'equity') {
     document.getElementById('chartHost').style.display = 'none'
@@ -1158,7 +1245,15 @@ async function refreshAll() {
   state.portfolio = pf
   state.aiStatus = ai
   state.alerts = al.alerts || []
-  if (!state.symbol && state.scanner.length) state.symbol = state.scanner[0].symbol
+  if (Array.isArray(st.uiLayout?.agentOrder) && st.uiLayout.agentOrder.length) {
+    state.agentOrder = st.uiLayout.agentOrder
+    try { localStorage.setItem('tradingAgentOrder', JSON.stringify(state.agentOrder)) } catch {}
+  }
+  const maList = st.momentumAgents?.items || []
+  const firstActive = maList.find((x) => x.enabled || x.openPosition)
+  if (!state.symbol || (!isChartEligible(state.symbol) && firstActive)) {
+    state.symbol = firstActive?.symbol || state.scanner[0]?.symbol || state.symbol
+  }
 
   if (state.tab === 'brain') {
     const [pb, pr] = await Promise.all([
@@ -1190,6 +1285,64 @@ async function refreshAll() {
 }
 
 window.setAgentFilter = (f) => { state.agentFilter = f; renderAgentBoard() }
+async function persistAgentOrder(order) {
+  state.agentOrder = order
+  try { localStorage.setItem('tradingAgentOrder', JSON.stringify(order)) } catch {}
+  renderAgentBoard()
+  try {
+    await api('/api/ui/layout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentOrder: order }) })
+  } catch (e) { showError(e.message) }
+}
+window.resetAgentLayout = async () => {
+  state.agentOrder = []
+  try { localStorage.removeItem('tradingAgentOrder') } catch {}
+  renderAgentBoard()
+  try {
+    await api('/api/ui/layout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reset: true }) })
+    toast('Layout Reset', 'Restored default agent order')
+  } catch (e) { showError(e.message) }
+}
+window.moveAgentStep = async (sym, delta) => {
+  const ordered = getOrderedAgents(state.status?.momentumAgents?.items || []).map((a) => a.symbol)
+  const idx = ordered.indexOf(sym)
+  const nextIdx = idx + delta
+  if (idx < 0 || nextIdx < 0 || nextIdx >= ordered.length) return
+  ordered.splice(idx, 1)
+  ordered.splice(nextIdx, 0, sym)
+  await persistAgentOrder(ordered)
+}
+window.onAgentDragStart = (ev, sym) => {
+  state.draggedSymbol = sym
+  ev.dataTransfer.effectAllowed = 'move'
+  ev.currentTarget.classList.add('dragging')
+}
+window.onAgentDragOver = (ev) => {
+  ev.preventDefault()
+  ev.dataTransfer.dropEffect = 'move'
+  ev.currentTarget.classList.add('dragOver')
+}
+window.onAgentDragLeave = (ev) => {
+  ev.currentTarget.classList.remove('dragOver')
+}
+window.onAgentDrop = async (ev, targetSym) => {
+  ev.preventDefault()
+  ev.currentTarget.classList.remove('dragOver')
+  const fromSym = state.draggedSymbol
+  state.draggedSymbol = null
+  if (!fromSym || fromSym === targetSym) return
+  const ordered = getOrderedAgents(state.status?.momentumAgents?.items || []).map((a) => a.symbol)
+  const fromIdx = ordered.indexOf(fromSym)
+  const toIdx = ordered.indexOf(targetSym)
+  if (fromIdx < 0 || toIdx < 0) return
+  ordered.splice(fromIdx, 1)
+  ordered.splice(toIdx, 0, fromSym)
+  await persistAgentOrder(ordered)
+  toast('Layout Saved', `Moved ${fromSym}`)
+}
+window.onAgentDragEnd = () => {
+  state.draggedSymbol = null
+  document.querySelectorAll('.agentCard').forEach((el) => el.classList.remove('dragging', 'dragOver'))
+}
 window.selectSymbol = (sym) => { state.symbol = sym; renderHeader(); renderAgentBoard(); renderSideRail(); loadChart() }
 window.openAgentsTab = () => {
   document.getElementById('agentBoardCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -1197,17 +1350,33 @@ window.openAgentsTab = () => {
 window.toggleMomoAgent = async (sym) => {
   if (!sym) return
   const cur = (state.status?.momentumAgents?.items || []).find((x) => x.symbol === sym)
+  const sc = (state.scanner || []).find((x) => x.symbol === sym)
+  const mktOpen = (cur?.marketStatus || sc?.marketStatus) === 'open'
   const turningOn = !cur?.enabled
+  if (turningOn && !mktOpen) {
+    const lbl = cur?.marketLabel || sc?.marketLabel || 'CLOSED'
+    const nxt = cur?.nextOpenText || sc?.nextOpenText || 'next working hours'
+    toast(`🔒 ${sym} is ${lbl}`, `Do not start outside working hours / holidays (${nxt}).`)
+    return
+  }
   try {
-    toast(turningOn ? `Starting 1m Agent: ${sym}` : `Stopping 1m Agent: ${sym}`, turningOn ? 'Scanning every 1m for pre-momentum + LLM confirmation...' : 'Watcher stopped')
+    toast(turningOn ? `Starting 1m Agent: ${sym}` : `Stopping 1m Agent: ${sym}`, turningOn ? 'Scanning every 1m & expanding chart...' : 'Watcher stopped')
     await api(turningOn ? '/api/momentum-agents/start' : '/api/momentum-agents/stop', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbol: sym })
     })
+    if (turningOn) state.symbol = sym
     await refreshAll()
   } catch (e) { showError(e.message) }
 }
 window.runMomoNow = async (sym) => {
   if (!sym) return
+  const cur = (state.status?.momentumAgents?.items || []).find((x) => x.symbol === sym)
+  const sc = (state.scanner || []).find((x) => x.symbol === sym)
+  if ((cur?.marketStatus || sc?.marketStatus) !== 'open') {
+    const lbl = cur?.marketLabel || sc?.marketLabel || 'CLOSED'
+    toast(`🔒 ${sym} is ${lbl}`, `Market closed / holiday (${cur?.nextOpenText || sc?.nextOpenText || 'outside working hours'}).`)
+    return
+  }
   try {
     toast(`Scanning ${sym} (1m)`, 'Checking squeeze, volume coil & LLM confirmation...')
     const r = await api('/api/momentum-agents/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbol: sym }) })
@@ -1219,7 +1388,13 @@ window.runMomoNow = async (sym) => {
 window.bulkMomoAgents = async (action) => {
   try {
     const r = await api('/api/momentum-agents/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) })
-    toast(action === 'start_all' ? 'All Open 1m Agents Started' : 'All 1m Agents Stopped', action === 'start_all' ? `Armed: ${(r.started || []).join(', ') || 'none open now'}` : 'Stopped all watchers')
+    if (action === 'start_all') {
+      const skipped = (r.skippedClosed || []).map((x) => `${x.symbol} (${x.marketLabel})`).join(', ')
+      toast('All Open 1m Agents Started', `Armed: ${(r.started || []).join(', ') || 'none open now'}${skipped ? ` · Skipped closed: ${skipped}` : ''}`)
+      if (r.started?.length) state.symbol = r.started[0]
+    } else {
+      toast('All 1m Agents Stopped', 'Stopped all watchers')
+    }
     await refreshAll()
   } catch (e) { showError(e.message) }
 }
@@ -1448,6 +1623,7 @@ es.addEventListener('tick', (ev) => {
       if (clp && cpx != null) clp.textContent = `${fmt(cpx)} ${selSc?.currency || selMa?.currency || ''}`.trim()
       renderHeader()
       renderAgentBoard()
+      syncChartVisibility()
     }
     if (touchedPositions) {
       renderKpis()

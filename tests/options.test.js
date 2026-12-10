@@ -105,7 +105,7 @@ await test('Agent tracks SENSEX CE option entry, live Gamma+Theta repricing, and
 await test('computePositionLiveMetrics computes long/short target proximity, option live distances, and safe guards', async () => {
   const chargesCfg = { charges: { brokerFlatFee: 40, exchangePct: 0.05, sttPct: 0.025, gstPct: 18 } }
 
-  // 1. Long spot position near TP (entry=24000, sl=23900, tp=24200 -> slDist=100, tpDist=200 -> anchor=33.3%)
+  // 1. Long spot position near TP (entry=24000, sl=23900, tp=24200 -> 50%-centered gauge: +80% to TP = 90%)
   const longPos = { symbol: 'NIFTY50', status: 'long', entryPrice: 24000, stopLoss: 23900, takeProfit: 24200, qty: 10, entryValue: 240000 }
   const nearTp = computePositionLiveMetrics(longPos, 24160, chargesCfg)
   assert.equal(nearTp.currentPrice, 24160)
@@ -114,17 +114,24 @@ await test('computePositionLiveMetrics computes long/short target proximity, opt
   assert.equal(nearTp.tpProgressPct, 80)
   assert.equal(nearTp.currentR, 1.6)
   assert.equal(nearTp.proximityTag, '🔥 NEAR TP')
-  assert.equal(nearTp.entryAnchorPct, 33.3)
-  assert.ok(nearTp.barFillPct > 85 && nearTp.mtm === 1600 && nearTp.netMtm < 1600)
+  assert.equal(nearTp.entryAnchorPct, 50)
+  assert.equal(nearTp.barFillPct, 90)
+  assert.equal(nearTp.targetProfitInr, 2000)
+  assert.equal(nearTp.inrToTarget, 400)
+  assert.ok(nearTp.mtm === 1600 && nearTp.netMtm < 1600)
 
-  // 2. Short position underwater near SL (entry=84000, sl=84200, tp=83600 -> current=84160 => -80% toward SL)
+  // 2. Short position underwater near SL (entry=84000, sl=84200, tp=83600 -> current=84160 => -80% toward SL = 10%)
   const shortPos = { symbol: 'SENSEX', status: 'short', entryPrice: 84000, stopLoss: 84200, takeProfit: 83600, qty: 5, entryValue: 420000 }
   const nearSl = computePositionLiveMetrics(shortPos, 84160, chargesCfg)
   assert.equal(nearSl.distToSl, 40)
   assert.equal(nearSl.distToTp, 560)
   assert.equal(nearSl.tpProgressPct, -80)
   assert.equal(nearSl.proximityTag, '🚨 NEAR SL')
-  assert.ok(nearSl.barFillPct < nearSl.entryAnchorPct && nearSl.mtm === -800)
+  assert.equal(nearSl.entryAnchorPct, 50)
+  assert.equal(nearSl.barFillPct, 10)
+  assert.equal(nearSl.maxLossInr, 1000)
+  assert.equal(nearSl.inrCushionToSl, 200)
+  assert.ok(nearSl.mtm === -800)
 
   // 3. Index Option position tracks optionLivePrem, optionDistToTpPrem & optionDistToSlPrem
   const optPos = {
