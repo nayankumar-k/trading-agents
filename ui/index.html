@@ -683,7 +683,16 @@ function renderDrawer() {
             ${r.ignitionScore != null ? `<span class="badge b-violet">Ignition ${r.ignitionScore}/100</span>` : ''}
             ${r.price != null ? `<span class="mono small">Spot ${fmt(r.price)}</span>` : ''}
           </div>
-          ${r.triggerPrice != null ? `<div class="small mono muted">Trig <b>${fmt(r.triggerPrice)}</b> · SL ${fmt(r.stopLoss)} · T1 ${fmt(r.target1)} · T2 ${fmt(r.target2)}${r.optionHint ? ` · <span class="blue">${esc(r.optionHint)}</span>` : ''}</div>` : ''}
+          ${r.triggerPrice != null ? `<div class="small mono muted">Trig <b>${fmt(r.triggerPrice)}</b> · SL <b class="red">${fmt(r.stopLoss)}</b> · T1 <b class="green">${fmt(r.target1)}</b> · T2 ${fmt(r.target2)} · R:R <b>${r.rewardToRisk ?? '—'}:1</b>${r.optionHint ? ` · <span class="blue">${esc(r.optionHint)}</span>` : ''}</div>` : ''}
+          ${(r.nearestSupport || r.nearestResistance || r.slReason) ? `<div class="small" style="padding:6px 8px;border-radius:6px;background:var(--panel);border:1px solid var(--border);display:flex;flex-direction:column;gap:3px">
+            <div class="mono" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+              <span class="green">Sup: ${r.nearestSupport ? `${esc(r.nearestSupport.source)} ${fmt(r.nearestSupport.price)}` : '—'}</span>
+              <span class="amber">Res: ${r.nearestResistance ? `${esc(r.nearestResistance.source)} ${fmt(r.nearestResistance.price)}` : '—'}</span>
+              ${r.volumeProfile?.poc != null ? `<span class="muted">POC ${fmt(r.volumeProfile.poc)}</span>` : ''}
+            </div>
+            ${r.slReason ? `<div class="muted">SL Rule: <span class="mono">${esc(r.slReason)}</span>${r.tpReason ? ` · ${esc(r.tpReason)}` : ''}</div>` : ''}
+            ${(r.supplyDemandZones || []).length ? `<div style="display:flex;gap:4px;flex-wrap:wrap">${r.supplyDemandZones.slice(0, 3).map((z) => `<span class="badge ${z.type === 'DEMAND' ? 'b-green' : 'b-red'}">${esc(z.type)} ${fmt(z.low)}–${fmt(z.high)}${z.volRatio ? ` (${z.volRatio}x vol)` : ''}</span>`).join('')}</div>` : ''}
+          </div>` : ''}
           ${(r.signals || []).length ? `<div style="display:flex;gap:4px;flex-wrap:wrap">${r.signals.slice(0, 5).map((sg) => `<span class="badge b-muted">${esc(sg)}</span>`).join('')}</div>` : '<div class="small muted">Click Start 1m or Scan Now to inspect 1-minute coil &amp; momentum.</div>'}
           ${ai ? `<div style="padding:7px 9px;border-radius:7px;background:var(--panel);border:1px solid var(--border2)" class="small">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:3px">
@@ -893,11 +902,22 @@ async function loadChart() {
 
   for (const pl of priceLines) candleSeries.removePriceLine(pl)
   priceLines = []
-  const plan = data.position || data.tradePlan || data.armedSetup || row?.position || row?.armedSetup
-  if (state.overlays.zones && plan) {
-    if (Number.isFinite(Number(plan.stopLoss))) priceLines.push(candleSeries.createPriceLine({ price: Number(plan.stopLoss), color: '#ef4444', lineStyle: 2, title: 'SL' }))
-    const tp = plan.takeProfit ?? plan.target1
-    if (Number.isFinite(Number(tp))) priceLines.push(candleSeries.createPriceLine({ price: Number(tp), color: '#22c55e', lineStyle: 2, title: 'TP' }))
+  const maSym = (state.status?.momentumAgents?.items || []).find((x) => x.symbol === state.symbol)
+  const maRes = maSym?.lastResult || null
+  const plan = data.position || data.tradePlan || data.armedSetup || row?.position || row?.armedSetup || (maRes?.triggerPrice ? maRes : null)
+  const srData = (maRes?.supports?.length || maRes?.resistances?.length) ? maRes : (data.supportResistance || {})
+  if (state.overlays.zones) {
+    if (plan) {
+      if (Number.isFinite(Number(plan.stopLoss))) priceLines.push(candleSeries.createPriceLine({ price: Number(plan.stopLoss), color: '#ef4444', lineStyle: 2, title: plan.slReason ? `SL (${plan.slReason.slice(0, 18)})` : 'SL' }))
+      const tp = plan.takeProfit ?? plan.target1
+      if (Number.isFinite(Number(tp))) priceLines.push(candleSeries.createPriceLine({ price: Number(tp), color: '#22c55e', lineStyle: 2, title: 'TP' }))
+    }
+    const sup = srData.nearestSupport || srData.supports?.[0]
+    const res = srData.nearestResistance || srData.resistances?.[0]
+    const poc = srData.volumeProfile?.poc ?? srData.poc
+    if (Number.isFinite(Number(sup?.price))) priceLines.push(candleSeries.createPriceLine({ price: Number(sup.price), color: '#10b981', lineStyle: 3, title: `SUP ${sup.source || ''}`.trim() }))
+    if (Number.isFinite(Number(res?.price))) priceLines.push(candleSeries.createPriceLine({ price: Number(res.price), color: '#f59e0b', lineStyle: 3, title: `RES ${res.source || ''}`.trim() }))
+    if (Number.isFinite(Number(poc))) priceLines.push(candleSeries.createPriceLine({ price: Number(poc), color: '#a78bfa', lineStyle: 1, title: 'VOL POC' }))
   }
   priceChart.timeScale().fitContent()
   renderSideRail()

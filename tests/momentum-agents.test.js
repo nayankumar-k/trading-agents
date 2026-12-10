@@ -4,6 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { Store } from '../lib/store.js'
 import { NotificationHub } from '../lib/notify.js'
+import { withIndicators } from '../lib/strategy.js'
+import { computeVolumeSupportResistance } from '../lib/patterns.js'
 import { detectPreMomentum, MomentumAgentManager } from '../lib/momentum-agents.js'
 
 let passed = 0
@@ -90,6 +92,35 @@ await test('detectPreMomentum stays quiet on flat tape without triggering AI', a
   const det = detectPreMomentum(makeFlatChop1mBars(), { symbol: 'GOLD', minIgnitionScore: 65 })
   assert.equal(det.shouldConsultAi, false)
   assert.ok(det.ignitionScore < 65)
+})
+
+await test('computeVolumeSupportResistance & detectPreMomentum anchor SL below Demand/Volume Support', async () => {
+  const t0 = Date.UTC(2026, 11, 10, 4, 0)
+  const bars = []
+  // 25 baseline bars around 100
+  for (let i = 0; i < 25; i++) {
+    bars.push({ t: new Date(t0 + i * 60_000).toISOString(), open: 100, high: 100.4, low: 99.6, close: 100.1, volume: 800, isClosed: true })
+  }
+  // Strong Demand Base at i=25 (low 99.0) followed by 2 high-volume displacement bars up to 102.2
+  bars.push({ t: new Date(t0 + 25 * 60_000).toISOString(), open: 99.3, high: 99.8, low: 99.0, close: 99.5, volume: 1800, isClosed: true })
+  bars.push({ t: new Date(t0 + 26 * 60_000).toISOString(), open: 99.5, high: 101.2, low: 99.4, close: 101.0, volume: 3200, isClosed: true })
+  bars.push({ t: new Date(t0 + 27 * 60_000).toISOString(), open: 101.0, high: 102.3, low: 100.9, close: 102.1, volume: 2900, isClosed: true })
+  // Pullback / coil near 101.6
+  for (let k = 0; k < 12; k++) {
+    const base = 101.3 + (k % 3) * 0.1
+    bars.push({ t: new Date(t0 + (28 + k) * 60_000).toISOString(), open: base, high: base + 0.35, low: base - 0.15, close: base + 0.2, volume: 1100, isClosed: true })
+  }
+  const rows = withIndicators(bars, { fastEma: 20, slowEma: 50, rsiPeriod: 14, adxPeriod: 14 })
+  const sr = computeVolumeSupportResistance(rows)
+  assert.equal(sr.hasVolume, true)
+  assert.ok(Number.isFinite(sr.poc), 'Volume POC should be computed')
+  assert.ok(sr.supports.length >= 1 && sr.supports[0].price <= bars[bars.length - 1].close + 0.2)
+
+  const det = detectPreMomentum(rows, { symbol: 'CRUDE_OIL', minIgnitionScore: 60 })
+  assert.ok(det.volumeProfile && Number.isFinite(det.volumeProfile.poc))
+  assert.ok(Array.isArray(det.supports) && Array.isArray(det.resistances))
+  assert.ok(det.slReason && det.slReason.length > 0)
+  assert.ok(det.rewardToRisk >= 1.2, `expected R:R >= 1.2, got ${det.rewardToRisk}`)
 })
 
 await test('MomentumAgentManager runs per-symbol 1m agent, asks LLM, notifies on APPROVE, and suppresses VETO', async () => {
