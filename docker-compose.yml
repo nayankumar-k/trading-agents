@@ -1,25 +1,44 @@
 services:
-  ollama:
-    image: ollama/ollama:latest
-    container_name: trading-ollama
+  hermes:
+    image: nousresearch/hermes-agent:stable
+    container_name: hermes
     restart: unless-stopped
-    ports:
-      - "11434:11434"
+    network_mode: host
     volumes:
-      - ollama_data:/root/.ollama
+      - ./hermes-data:/opt/data
     environment:
-      - OLLAMA_NUM_PARALLEL=1
-      - OLLAMA_MAX_LOADED_MODELS=1
-      - OLLAMA_KEEP_ALIVE=30m
-    mem_limit: 2400m
+      - HERMES_UID=${HERMES_UID:-1000}
+      - HERMES_GID=${HERMES_GID:-1000}
+      - API_SERVER_ENABLED=true
+      - API_SERVER_HOST=0.0.0.0
+      - API_SERVER_PORT=8642
+      - API_SERVER_KEY=${HERMES_API_KEY:-trading-hermes-local}
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
+      - NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    command: ["gateway", "run"]
+
+  hermes-dashboard:
+    image: nousresearch/hermes-agent:stable
+    container_name: hermes-dashboard
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - hermes
+    volumes:
+      - ./hermes-data:/opt/data
+    environment:
+      - HERMES_UID=${HERMES_UID:-1000}
+      - HERMES_GID=${HERMES_GID:-1000}
+      - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_USER:-admin}
+      - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_PASS:-hermes123}
+    command: ["dashboard", "--host", "0.0.0.0", "--port", "9119", "--no-open", "--skip-build"]
 
   trading-agent:
     build: .
     image: trading-agents:latest
     container_name: trading-agent
     restart: unless-stopped
-    depends_on:
-      - ollama
     ports:
       - "3000:3000"
     volumes:
@@ -27,14 +46,11 @@ services:
     environment:
       - NODE_ENV=production
       - TZ=Asia/Kolkata
-      - OLLAMA_BASE_URL=http://ollama:11434
-      - OLLAMA_MODEL=qwen2.5:1.5b
-      # Optional env overrides (or configure via UI):
+      - NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1
+      # Optional env overrides (recommended: configure NVIDIA NIM + Gemini keys in UI Settings):
       # - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      # - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
       # - GEMINI_API_KEY=${GEMINI_API_KEY:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     mem_limit: 512m
-
-volumes:
-  ollama_data:

@@ -397,18 +397,26 @@
             <label class="small muted">Cloud Timeout (seconds)
               <input id="nvidiaTimeoutSecInput" type="number" min="10" max="120" step="5" class="input" placeholder="35" style="width:100%;margin-top:3px" />
             </label>
+            <label class="small muted" style="grid-column:1 / -1">NVIDIA NIM / Hermes API Base URL
+              <input id="nvidiaBaseUrlInput" list="nvidiaBaseUrlPresets" class="input" placeholder="https://integrate.api.nvidia.com/v1" style="width:100%;margin-top:3px" />
+              <datalist id="nvidiaBaseUrlPresets">
+                <option value="https://integrate.api.nvidia.com/v1"></option>
+                <option value="http://host.docker.internal:8642/v1"></option>
+              </datalist>
+            </label>
             <label class="small muted" style="grid-column:1 / -1">NVIDIA NIM API Key (Free tier via build.nvidia.com)
               <input id="nvidiaKeyInput" type="password" class="input" placeholder="nvapi-... (leave blank to keep saved)" style="width:100%;margin-top:3px" />
             </label>
-            <label class="small muted" style="grid-column:1 / -1">Hermes / NIM Model
-              <input id="nvidiaModelInput" list="nvidiaModelPresets" class="input" placeholder="nousresearch/hermes-3-llama-3.1-405b" style="width:100%;margin-top:3px" />
+            <label class="small muted" style="grid-column:1 / -1">NIM Free Model / Hermes Model
+              <input id="nvidiaModelInput" list="nvidiaModelPresets" class="input" placeholder="meta/llama-3.3-70b-instruct or nousresearch/hermes-3-llama-3.1-405b" style="width:100%;margin-top:3px" />
               <datalist id="nvidiaModelPresets">
-                <option value="nousresearch/hermes-3-llama-3.1-405b"></option>
-                <option value="nousresearch/hermes-3-llama-3.1-70b"></option>
-                <option value="nousresearch/hermes-2-pro-llama-3-8b"></option>
                 <option value="meta/llama-3.3-70b-instruct"></option>
+                <option value="nvidia/llama-3.3-nemotron-super-49b-v1.5"></option>
                 <option value="qwen/qwen2.5-72b-instruct"></option>
                 <option value="deepseek-ai/deepseek-r1"></option>
+                <option value="nousresearch/hermes-3-llama-3.1-405b"></option>
+                <option value="nousresearch/hermes-3-llama-3.1-70b"></option>
+                <option value="hermes-agent"></option>
               </datalist>
             </label>
             <label class="small muted">Secondary Gemini API Key
@@ -423,8 +431,9 @@
               </datalist>
             </label>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
             <button class="btn primary" onclick="saveAiCloudSettings()">Save &amp; Test AI Connection</button>
+            <button class="btn" onclick="window.open('http://' + location.hostname + ':9119', '_blank')">🌐 Open Desktop Hermes WebUI (:9119)</button>
           </div>
         </div>
         <div>
@@ -1679,6 +1688,8 @@ function syncAiSettingsModal() {
   const ai = state.aiStatus || state.status?.ai || {}
   const prov = document.getElementById('aiSettingsProviderSelect')
   if (prov && !prov.matches(':focus')) prov.value = ai.provider === 'hermes' ? 'nvidia' : (ai.effectivePrimary || ai.provider || 'nvidia')
+  const nimBase = document.getElementById('nvidiaBaseUrlInput')
+  if (nimBase && !nimBase.matches(':focus')) nimBase.value = ai.nvidiaBaseUrl || 'https://integrate.api.nvidia.com/v1'
   const nimMod = document.getElementById('nvidiaModelInput')
   if (nimMod && !nimMod.matches(':focus')) nimMod.value = ai.nvidiaModel || 'nousresearch/hermes-3-llama-3.1-405b'
   const nimSec = document.getElementById('nvidiaTimeoutSecInput')
@@ -1757,12 +1768,14 @@ window.pushTracesToPhoenix = async () => {
 }
 window.saveAiCloudSettings = async () => {
   const provider = document.getElementById('aiSettingsProviderSelect')?.value || 'nvidia'
+  const nvidiaBaseUrl = document.getElementById('nvidiaBaseUrlInput')?.value.trim()
   const nvidiaApiKey = document.getElementById('nvidiaKeyInput')?.value.trim()
   const nvidiaModel = document.getElementById('nvidiaModelInput')?.value.trim()
   const timeoutSec = Number(document.getElementById('nvidiaTimeoutSecInput')?.value)
   const geminiApiKey = document.getElementById('geminiKeyInput')?.value.trim()
   const geminiModel = document.getElementById('geminiModelInput')?.value.trim()
   const payload = { provider }
+  if (nvidiaBaseUrl) payload.nvidiaBaseUrl = nvidiaBaseUrl
   if (nvidiaApiKey) payload.nvidiaApiKey = nvidiaApiKey
   if (nvidiaModel) payload.nvidiaModel = nvidiaModel
   if (timeoutSec >= 10) payload.nvidiaTimeoutMs = Math.round(timeoutSec * 1000)

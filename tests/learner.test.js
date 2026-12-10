@@ -454,15 +454,19 @@ await test('NVIDIA NIM Hermes primary + Gemini secondary fallback + Quant fallba
   globalThis.fetch = async (url, init) => {
     const u = String(url)
     if (u.includes('integrate.api.nvidia.com/v1/models')) {
-      return { ok: true, json: async () => ({ data: [{ id: 'nousresearch/hermes-3-llama-3.1-405b' }] }) }
+      return { ok: true, json: async () => ({ data: [{ id: 'meta/llama-3.3-70b-instruct' }] }) }
     }
     if (u.includes('integrate.api.nvidia.com/v1/chat/completions')) {
       assert.equal(init.headers.Authorization, 'Bearer nvapi-secret-test-key-123456')
-      if (mode === 'nim_ok') {
+      const reqBody = JSON.parse(init.body)
+      if (mode === 'nim_rotate_404' && reqBody.model === 'nousresearch/hermes-3-llama-3.1-405b') {
+        return { ok: false, status: 404, text: async () => 'model not found on NIM' }
+      }
+      if (mode === 'nim_ok' || mode === 'nim_rotate_404') {
         return {
           ok: true,
           json: async () => ({
-            model: 'nousresearch/hermes-3-llama-3.1-405b',
+            model: reqBody.model,
             usage: { prompt_tokens: 60, completion_tokens: 18 },
             choices: [{ message: { content: '<think>checking setup</think>\n```json\n{"v":"A","r":"Strong breakout above VWAP with volume"}\n```' } }]
           })
@@ -496,6 +500,12 @@ await test('NVIDIA NIM Hermes primary + Gemini secondary fallback + Quant fallba
     assert.equal(res1.provider, 'nvidia')
     assert.equal(res1.model, 'nousresearch/hermes-3-llama-3.1-405b')
     assert.equal(res1.verdict, 'APPROVE')
+
+    mode = 'nim_rotate_404'
+    const resRot = await analyst.analyzeSetup({ symbol: 'NIFTY50', directionBias: 'long', compactLine: 'NIFTY50 LONG s=88' }, { evalBarTime: 't-nim-rot' })
+    assert.equal(resRot.status, 'OK')
+    assert.equal(resRot.provider, 'nvidia')
+    assert.equal(resRot.model, 'meta/llama-3.3-70b-instruct', '404 model rotates automatically to live NIM chat model')
 
     mode = 'nim_fail_gem_ok'
     const res2 = await analyst.analyzeSetup({ symbol: 'NIFTY50', directionBias: 'long', compactLine: 'NIFTY50 LONG s=88' }, { evalBarTime: 't-nim-2' })
