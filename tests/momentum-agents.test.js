@@ -83,6 +83,7 @@ await test('detectPreMomentum spots tight squeeze + coil + volume ignition BEFOR
   assert.equal(det.shouldConsultAi, true)
   assert.ok(det.stopLoss < det.price && det.target1 > det.price && det.target2 > det.target1)
   assert.ok(det.optionHint && det.optionHint.includes('CE'), `expected CE option hint, got ${det.optionHint}`)
+  assert.ok(det.metrics.atrPctRank === null || typeof det.metrics.atrPctRank === 'number', 'atrPctRank must be a scalar number or null')
 })
 
 await test('detectPreMomentum stays quiet on flat tape without triggering AI', async () => {
