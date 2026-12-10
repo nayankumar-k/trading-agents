@@ -504,21 +504,21 @@ test('detectPatternAt catches SWING_BREAKOUT_LONG without requiring EMA20 touch'
   assert.ok(pat && pat.pattern === 'SWING_BREAKOUT_LONG', `expected SWING_BREAKOUT_LONG, got ${JSON.stringify(pat)}`)
 })
 
-test('computeOptionPlan projects strikes, remaining wallet cash, and multi-level P&L', () => {
+test('computeOptionPlan projects BS Call/Put strikes, remaining wallet cash, and multi-level P&L', () => {
   const op = computeOptionPlan({
     symbol: 'NIFTY50', direction: 'long', spotEntry: 25900, currentSpot: 25940,
     stopLoss: 25760, target1: 26070, target2: 26250, atr: 70,
-    walletEquity: 20000, remainingCash: 12000
+    walletEquity: 80000, remainingCash: 80000
   })
-  assert.ok(op && op.strikes.length === 4 && op.levels.length === 5)
-  assert.equal(op.lotSize, 75)
-  assert.equal(op.remainingCash, 12000 - op.capitalUsed >= 0 ? op.remainingCash : 0)
+  assert.ok(op && op.strikes.length === 6 && op.calls.length === 6 && op.puts.length === 6 && op.levels.length === 5)
+  assert.equal(op.lotSize, 65)
+  assert.equal(op.remainingCash, 80000 - op.capitalUsed >= 0 ? op.remainingCash : 0)
   const slLv = op.levels.find((l) => l.name.includes('Stop'))
   const t2Lv = op.levels.find((l) => l.name.includes('T2'))
   assert.ok(slLv.pnlInr < 0 && t2Lv.pnlInr > 0 && t2Lv.walletAtLevel > op.walletEquity)
 })
 
-test('computeOptionPlan builds ATM/OTM strikes, utilized & remaining wallet cash, and level P&L', () => {
+test('computeOptionPlan builds ITM/ATM/OTM strikes with BS entry/SL/TP premiums and level P&L', () => {
   const plan = computeOptionPlan({
     symbol: 'NIFTY50',
     direction: 'long',
@@ -528,24 +528,26 @@ test('computeOptionPlan builds ATM/OTM strikes, utilized & remaining wallet cash
     target1: 26070,
     target2: 26250,
     atr: 70,
-    walletEquity: 20000,
-    remainingCash: 16000
+    walletEquity: 80000,
+    remainingCash: 80000
   })
-  assert.ok(plan && plan.lotSize === 75 && plan.strikes.length === 4)
-  assert.ok(plan.strikes[0].lotCost > 0 && plan.levels.length === 5)
-  assert.equal(plan.strikes[0].estPremium, Math.max(15, Math.round(Math.max(25900 * 0.0045, 70 * 2.1))))
+  assert.ok(plan && plan.lotSize === 65 && plan.strikes.length === 6)
+  const atm = plan.strikes.find((s) => s.tag === 'ATM')
+  const otm1 = plan.strikes.find((s) => s.tag === '+1 OTM')
+  assert.ok(atm && otm1 && atm.lotCost > 0 && plan.levels.length === 5)
+  assert.ok(atm.estPremium > otm1.estPremium && atm.delta > otm1.delta)
   assert.ok(plan.levels[0].estPremium < plan.levels[1].estPremium && plan.levels[4].estPremium > plan.levels[1].estPremium)
 })
 
-test('computeOptionPlan projects strikes, remaining wallet cash, and multi-level P&L', () => {
+test('computeOptionPlan updates remaining cash when partial wallet is utilized', () => {
   const op = computeOptionPlan({
     symbol: 'NIFTY50', direction: 'long', spotEntry: 25900, currentSpot: 25940,
     stopLoss: 25760, target1: 26070, target2: 26250, atr: 70,
-    walletEquity: 20000, remainingCash: 12000
+    walletEquity: 80000, remainingCash: 25000
   })
-  assert.ok(op && op.strikes.length === 4 && op.levels.length === 5)
-  assert.equal(op.lotSize, 75)
-  assert.equal(op.remainingCash, 12000 - op.capitalUsed >= 0 ? op.remainingCash : 0)
+  assert.ok(op && op.strikes.length === 6 && op.levels.length === 5)
+  assert.equal(op.lotSize, 65)
+  assert.equal(op.remainingCash, 25000 - op.capitalUsed >= 0 ? op.remainingCash : 0)
   const slLv = op.levels.find((l) => l.name.includes('Stop'))
   const t2Lv = op.levels.find((l) => l.name.includes('T2'))
   assert.ok(slLv.pnlInr < 0 && t2Lv.pnlInr > 0 && t2Lv.walletAtLevel > op.walletEquity)
@@ -578,15 +580,17 @@ test('Provider._liveTick rejects stale quotes and absurd jumps', () => {
   assert.equal(p._liveTick({}, rows), null, 'missing price rejected')
 })
 
-test('computeOptionPlan supports NIFTY_IT and FINNIFTY strike steps & lot sizes', () => {
-  const itPlan = computeOptionPlan({ symbol: 'NIFTY_IT', direction: 'long', spotEntry: 43120, stopLoss: 42900, target1: 43380, target2: 43600, atr: 110, walletEquity: 20000, remainingCash: 20000 })
-  assert.ok(itPlan, 'NIFTY_IT option plan generated')
-  assert.equal(itPlan.lotSize, 25)
-  assert.ok(itPlan.recommendedStrike.includes('43,100 CE'))
-  const finPlan = computeOptionPlan({ symbol: 'FINNIFTY', direction: 'short', spotEntry: 24180, stopLoss: 24300, target1: 24040, target2: 23940, atr: 60, walletEquity: 20000, remainingCash: 20000 })
-  assert.ok(finPlan, 'FINNIFTY option plan generated')
-  assert.equal(finPlan.lotSize, 65)
-  assert.ok(finPlan.recommendedStrike.includes('24,200 PE'))
+test('computeOptionPlan supports NIFTY_IT, FINNIFTY, SENSEX, MIDCPNIFTY, and BANKEX steps & lot sizes', () => {
+  const itPlan = computeOptionPlan({ symbol: 'NIFTY_IT', direction: 'long', spotEntry: 43120, stopLoss: 42900, target1: 43380, target2: 43600, atr: 110, walletEquity: 80000, remainingCash: 80000 })
+  assert.ok(itPlan && itPlan.lotSize === 25 && itPlan.recommendedStrike.includes('43,100 CE'))
+  const finPlan = computeOptionPlan({ symbol: 'FINNIFTY', direction: 'short', spotEntry: 24180, stopLoss: 24300, target1: 24040, target2: 23940, atr: 60, walletEquity: 80000, remainingCash: 80000 })
+  assert.ok(finPlan && finPlan.lotSize === 60 && finPlan.recommendedStrike.includes('24,200 PE'))
+  const sxPlan = computeOptionPlan({ symbol: 'SENSEX', direction: 'long', spotEntry: 83840, stopLoss: 83500, target1: 84250, target2: 84500, atr: 160, walletEquity: 80000, remainingCash: 80000 })
+  assert.ok(sxPlan && sxPlan.lotSize === 20 && sxPlan.recommendedStrike.includes('83,800 CE'))
+  const midPlan = computeOptionPlan({ symbol: 'MIDCPNIFTY', direction: 'short', spotEntry: 14468, stopLoss: 14530, target1: 14390, target2: 14340, atr: 35, walletEquity: 80000, remainingCash: 80000 })
+  assert.ok(midPlan && midPlan.lotSize === 120 && midPlan.recommendedStrike.includes('14,475 PE'))
+  const bkxPlan = computeOptionPlan({ symbol: 'BANKEX', direction: 'long', spotEntry: 71940, stopLoss: 71650, target1: 72300, target2: 72600, atr: 140, walletEquity: 80000, remainingCash: 80000 })
+  assert.ok(bkxPlan && bkxPlan.lotSize === 30 && bkxPlan.recommendedStrike.includes('71,900 CE'))
 })
 
 test('marketStatus computes HOLIDAY/WEEKEND/CLOSED labels and nextOpenText across chains', () => {

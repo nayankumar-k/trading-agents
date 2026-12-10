@@ -95,7 +95,7 @@
     .kpiVal { font-size: 20px; font-weight: 800; margin-top: 3px; }
     .kpiSub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
 
-    .scannerGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+    .scannerGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
     .scanCard {
       background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
       padding: 10px 12px; cursor: pointer; transition: 0.15s border-color, 0.15s transform;
@@ -251,6 +251,9 @@
           <div class="cardHead"><h3 class="cardTitle">Active Position</h3><span class="badge b-muted">FLAT</span></div>
           <div class="muted small">Scanning for high-conviction setups.</div>
         </div>
+
+        <!-- Index Options Chain (Calls CE vs Puts PE) -->
+        <div class="card" id="optionChainCard" style="display:none"></div>
       </div>
     </div>
 
@@ -583,25 +586,72 @@ function renderSideRail() {
 
   const posCard = document.getElementById('positionCard')
   const pos = b.position || row?.position
+  const pfPos = (state.portfolio?.positions || []).find((p) => p.symbol === state.symbol)
+  const livePrem = pfPos?.optionLivePrem ?? null
   if (!pos) {
     const plan = b.tradePlan || b.armedSetup || dec.tradePlan || dec.armedSetup || row?.armedSetup
+    const opSel = b.optionPlan?.selected || null
     posCard.innerHTML = `
       <div class="cardHead"><h3 class="cardTitle">Active Position — ${esc(state.symbol || '')}</h3><span class="badge b-muted">FLAT</span></div>
       ${plan ? `<div class="small">Next Plan: <b>${esc((plan.direction || '').toUpperCase())}</b> · SL <span class="mono">${fmt(plan.stopLoss)}</span> · TP <span class="mono">${fmt(plan.target1 || plan.takeProfit)}</span></div>` : '<div class="small muted">No open position on this symbol.</div>'}
+      ${opSel ? `<div class="small blue mono" style="margin-top:4px">Pick: <b>${esc(opSel.strikeName)}</b> · Entry <b>₹${fmt(opSel.estPremium)}</b> · Opt SL <b>₹${fmt(opSel.optionSlPrem)}</b> · Opt TP <b>₹${fmt(opSel.optionTpPrem)}</b></div>` : ''}
     `
   } else {
-    const mtmCls = (pos.unrealizedPnl || 0) >= 0 ? 'green' : 'red'
+    const mtmVal = pfPos?.mtm ?? pos.unrealizedPnl ?? 0
+    const mtmCls = mtmVal >= 0 ? 'green' : 'red'
     posCard.innerHTML = `
       <div class="cardHead">
         <h3 class="cardTitle">${esc(pos.symbol || state.symbol)} · ${esc(pos.status.toUpperCase())}</h3>
         <button class="btn danger" style="padding:3px 9px;font-size:11px" onclick="closePosition('${pos.symbol || state.symbol}')">Close</button>
       </div>
-      <div class="mono ${mtmCls}" style="font-size:16px;font-weight:800">${inr(pos.unrealizedPnl ?? 0)}</div>
+      <div class="mono ${mtmCls}" style="font-size:16px;font-weight:800">${inr(mtmVal)}</div>
       <div class="small muted" style="margin-top:5px">
-        Entry <span class="mono">${fmt(pos.entryPrice)}</span> · SL <span class="mono">${fmt(pos.stopLoss)}</span> · TP <span class="mono">${fmt(pos.takeProfit)}</span>
+        Spot <span class="mono">${fmt(pos.entryPrice)}</span> · SL <span class="mono">${fmt(pos.stopLoss)}</span> · TP <span class="mono">${fmt(pos.takeProfit)}</span>
       </div>
-      ${pos.optionHint ? `<div class="small blue" style="margin-top:4px">${esc(pos.optionHint)}</div>` : ''}
+      ${(pos.optionSymbol || pos.optionStrike) ? `<div class="small blue mono" style="margin-top:4px">
+        <b>${esc(pos.optionSymbol || pos.optionStrike)}</b> (${pos.optionLots || 1}L × ${pos.optionLotSize || pos.qty})<br/>
+        Opt Entry <b>₹${fmt(pos.optionEntryPrem)}</b>${livePrem != null ? ` → Live <b>₹${fmt(livePrem)}</b>` : ''}${pos.optionSlPrem ? ` · SL <b>₹${fmt(pos.optionSlPrem)}</b> · TP <b>₹${fmt(pos.optionTpPrem)}</b>` : ''}
+      </div>` : ''}
     `
+  }
+
+  const ocCard = document.getElementById('optionChainCard')
+  const op = b.optionPlan || null
+  if (ocCard) {
+    if (!op || !op.calls?.length || isClosed) {
+      ocCard.style.display = 'none'
+    } else {
+      ocCard.style.display = 'block'
+      const selName = op.selected?.strikeName || ''
+      const renderSideRows = (list, sideColor) => (list || []).slice(0, 5).map((s) => {
+        const isPick = s.strikeName === selName
+        return `<tr style="${isPick ? 'background:rgba(56,189,248,0.12);font-weight:700' : ''}">
+          <td class="mono ${sideColor}">${isPick ? '⭐ ' : ''}${fmt(s.strike, 0)} <span class="muted">${esc(s.tag)}</span></td>
+          <td class="mono"><b>₹${fmt(s.estPremium)}</b></td>
+          <td class="mono red">₹${fmt(s.optionSlPrem)}</td>
+          <td class="mono green">₹${fmt(s.optionTpPrem)}</td>
+          <td class="mono muted">${Number(s.delta).toFixed(2)}</td>
+          <td class="mono">${inr(s.lotCost)}</td>
+        </tr>`
+      }).join('')
+      ocCard.innerHTML = `
+        <div class="cardHead">
+          <h3 class="cardTitle">${esc(op.symbol)} Calls (CE) &amp; Puts (PE)</h3>
+          <span class="badge b-blue">Lot ${op.lotSize} · IV ${op.ivPct}% · DTE ${op.dteDays}d</span>
+        </div>
+        <div class="small" style="margin-bottom:6px">Pick: <b class="blue">${esc(op.recommendedStrike)}</b> · Entry <b>₹${fmt(op.estEntryPremium)}</b> · Opt SL <b class="red">₹${fmt(op.optionSlPrem)}</b> · Opt TP <b class="green">₹${fmt(op.optionTpPrem)}</b></div>
+        <div class="small green" style="margin-bottom:3px;font-weight:700">CALLS (CE — Bullish)</div>
+        <div style="overflow:auto;margin-bottom:8px">
+          <table><thead><tr><th>Strike</th><th>Entry</th><th>Opt SL</th><th>Opt TP</th><th>Δ</th><th>1-Lot</th></tr></thead>
+          <tbody>${renderSideRows(op.calls, 'green')}</tbody></table>
+        </div>
+        <div class="small red" style="margin-bottom:3px;font-weight:700">PUTS (PE — Bearish)</div>
+        <div style="overflow:auto">
+          <table><thead><tr><th>Strike</th><th>Entry</th><th>Opt SL</th><th>Opt TP</th><th>Δ</th><th>1-Lot</th></tr></thead>
+          <tbody>${renderSideRows(op.puts, 'red')}</tbody></table>
+        </div>
+      `
+    }
   }
 
   const strip = document.getElementById('setupStrip')
@@ -629,26 +679,27 @@ function renderDrawer() {
         <span>Max DD: <b class="red">${rm.maxDrawdownPct != null ? `${rm.maxDrawdownPct}%` : '—'}</b></span>
       </div>` : ''}
       <div class="small muted" style="margin-bottom:6px">Open Positions (${open.length})</div>
-      ${open.length ? `<table><thead><tr><th>Symbol</th><th>Side</th><th>Entry</th><th>SL / TP</th><th>Used</th><th>MTM</th><th></th></tr></thead><tbody>
+      ${open.length ? `<table><thead><tr><th>Symbol</th><th>Side / Option</th><th>Entry</th><th>SL / TP</th><th>Used</th><th>MTM</th><th></th></tr></thead><tbody>
         ${open.map((p) => `<tr>
           <td><b>${esc(p.symbol)}</b></td>
-          <td><span class="badge ${p.status === 'long' ? 'b-green' : 'b-red'}">${p.status.toUpperCase()}</span></td>
-          <td class="mono">${fmt(p.entryPrice)}</td>
-          <td class="mono">${fmt(p.stopLoss)} / ${fmt(p.takeProfit)}</td>
+          <td><span class="badge ${p.status === 'long' ? 'b-green' : 'b-red'}">${p.status.toUpperCase()}</span>${p.optionSymbol ? `<div class="small blue mono">${esc(p.optionSymbol)}</div>` : ''}</td>
+          <td class="mono">${fmt(p.entryPrice)}${p.optionEntryPrem ? `<div class="small blue">Opt ₹${fmt(p.optionEntryPrem)}${p.optionLivePrem ? ` → ₹${fmt(p.optionLivePrem)}` : ''}</div>` : ''}</td>
+          <td class="mono">${fmt(p.stopLoss)} / ${fmt(p.takeProfit)}${p.optionSlPrem ? `<div class="small muted">Opt ₹${fmt(p.optionSlPrem)} / ₹${fmt(p.optionTpPrem)}</div>` : ''}</td>
           <td class="mono">${inr(p.capitalUsed)}</td>
-          <td class="mono ${(p.unrealizedPnl || 0) >= 0 ? 'green' : 'red'}">${inr(p.unrealizedPnl)}</td>
+          <td class="mono ${(p.mtm ?? p.unrealizedPnl ?? 0) >= 0 ? 'green' : 'red'}">${inr(p.mtm ?? p.unrealizedPnl)}</td>
           <td><button class="btn danger" style="padding:3px 8px;font-size:11px" onclick="closePosition('${p.symbol}')">Close</button></td>
         </tr>`).join('')}
       </tbody></table>` : '<div class="small muted" style="margin-bottom:12px">No open positions.</div>'}
       <div class="small muted" style="margin:12px 0 6px">Recent Closed Trades (${closed.length})</div>
-      <table><thead><tr><th>Symbol</th><th>Side</th><th>Entry → Exit</th><th>Net P&amp;L</th><th>Reason</th></tr></thead><tbody>
+      <table><thead><tr><th>Symbol</th><th>Side / Option</th><th>Spot Fill</th><th>Option Fill</th><th>Net P&amp;L</th><th>Reason</th></tr></thead><tbody>
         ${closed.slice(0, 15).map((t) => `<tr>
           <td><b>${esc(t.symbol)}</b></td>
-          <td>${esc(t.type || t.direction)}</td>
+          <td>${esc(t.type || t.direction)}${t.optionSymbol ? `<div class="small blue mono">${esc(t.optionSymbol)}</div>` : ''}</td>
           <td class="mono">${fmt(t.entryPrice)} → ${fmt(t.exitPrice)}</td>
+          <td class="mono small">${t.optionEntryPrem != null ? `₹${fmt(t.optionEntryPrem)} → ₹${fmt(t.optionExitPrem ?? t.optionEntryPrem)}` : '—'}</td>
           <td class="mono ${(t.netPnl || 0) >= 0 ? 'green' : 'red'}">${inr(t.netPnl)} (${t.pnlPct >= 0 ? '+' : ''}${fmt(t.pnlPct, 2)}%)</td>
           <td class="small muted">${esc(t.exitReason || t.notes || '')}</td>
-        </tr>`).join('') || '<tr><td colspan="5" class="muted">No closed trades yet.</td></tr>'}
+        </tr>`).join('') || '<tr><td colspan="6" class="muted">No closed trades yet.</td></tr>'}
       </tbody></table>
     `
   } else if (state.tab === 'agents') {
@@ -696,7 +747,11 @@ function renderDrawer() {
             ${ts && ts !== 'WATCHING' ? `<span class="badge ${tsCls}">${esc(ts)}</span>` : ''}
             ${r.price != null ? `<span class="mono small">Spot ${fmt(r.price)}</span>` : ''}
           </div>
-          ${r.triggerPrice != null ? `<div class="small mono muted">Trig <b>${fmt(r.triggerPrice)}</b> · SL <b class="red">${fmt(r.stopLoss)}</b> · T1 <b class="green">${fmt(r.target1)}</b> · T2 ${fmt(r.target2)} · R:R <b>${r.rewardToRisk ?? '—'}:1</b>${r.optionHint ? ` · <span class="blue">${esc(r.optionHint)}</span>` : ''}</div>` : ''}
+          ${r.triggerPrice != null ? `<div class="small mono muted">Trig <b>${fmt(r.triggerPrice)}</b> · SL <b class="red">${fmt(r.stopLoss)}</b> · T1 <b class="green">${fmt(r.target1)}</b> · T2 ${fmt(r.target2)} · R:R <b>${r.rewardToRisk ?? '—'}:1</b></div>` : ''}
+          ${r.optionPlan?.selected ? `<div class="small mono" style="padding:5px 8px;border-radius:6px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28)">
+            <b class="blue">${esc(r.optionPlan.selected.strikeName)}</b> (1L=${r.optionPlan.lotSize} · Δ ${r.optionPlan.selected.delta})<br/>
+            Opt Entry <b>₹${fmt(r.optionPlan.selected.estPremium)}</b> · Opt SL <b class="red">₹${fmt(r.optionPlan.selected.optionSlPrem)}</b> · Opt TP <b class="green">₹${fmt(r.optionPlan.selected.optionTpPrem)}</b> · Lot ${inr(r.optionPlan.selected.lotCost)}
+          </div>` : ''}
           ${(r.nearestSupport || r.nearestResistance || r.slReason) ? `<div class="small" style="padding:6px 8px;border-radius:6px;background:var(--panel);border:1px solid var(--border);display:flex;flex-direction:column;gap:3px">
             <div class="mono" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
               <span class="green">Sup: ${r.nearestSupport ? `${esc(r.nearestSupport.source)} ${fmt(r.nearestSupport.price)}` : '—'}</span>
