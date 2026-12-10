@@ -426,4 +426,61 @@ await test('MomentumAgentManager blocks starting during holidays/closed hours an
   }
 })
 
+await test('Agent enforces dailyMaxLossInr hard stop, resets via resetSessionPnl/resetDailyRiskGuard, and auto-books maxProfitPerTradeInr', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'momo-risk-limits-'))
+  try {
+    const store = new Store(path.join(dir, 'state.json'))
+    const cfg = {
+      symbols: [
+        { id: 'GOLD', type: 'commodity', currency: 'INR', hours: { open: '00:00', close: '23:59', tz: '+00:00' }, holidays: [] }
+      ],
+      wallet: { startingEquity: 100000, currency: 'INR', riskPerTradePercent: 2, maxLeverage: 3, optionMode: false },
+      risk: {
+        stopLossPct: 2, takeProfitPct: 6, stopAtrMult: 2.0, takeProfitRMult: 3.0, minStopPct: 0.25,
+        maxOpenPositions: 1, maxPortfolioRiskPercent: 8, autoExecute: true,
+        minCommodityExpectedRoiPct: 0.1, minExpectedProfitInr: 10,
+        dailyMaxLossInr: 2000, dailyMaxLossPct: 10, maxDailyLosses: 3, maxProfitPerTradeInr: 2500, cooldownBarsAfterSl: 0
+      },
+      charges: { brokerFlatFee: 40, exchangePct: 0.05, sttPct: 0.025, gstPct: 18 },
+      monitoring: { skipOutsideHours: false, pollMs: 60000, fastPollMs: 10000 },
+      notifications: { telegramEnabled: false },
+      ai: { mode: 'OFF' }
+    }
+    const notify = new NotificationHub({ config: cfg, store })
+    const bars = makeSqueezeBreakout1mBars()
+    const nowBarTime = new Date().toISOString()
+    // Record a pre-reset ₹-2,500 loss today
+    store.upsertLedger({
+      id: 'old-loss-1', symbol: 'GOLD', direction: 'long', status: 'closed',
+      entryAt: new Date(Date.now() - 120_000).toISOString(),
+      exitAt: new Date(Date.now() - 60_000).toISOString(),
+      entryPrice: 25000, exitPrice: 24800, qty: 12.5, netPnl: -2500
+    })
+
+    const provider = { getResearchBars: async () => ({ bars, interval: '1m' }), getUsdInr: async () => ({ rate: 1, live: true }) }
+    const agent = new Agent({ config: cfg, store, provider, notify })
+
+    // 1) Guard blocks because today's loss (-₹2500) <= -₹2000 dailyMaxLossInr
+    const blockMsg = agent.checkEntryGuards(cfg.symbols[0], new Date())
+    assert.ok(blockMsg && blockMsg.includes('Day hard stop hit'), `expected day hard stop, got ${blockMsg}`)
+
+    // 2) Reset session P&L clears daily guard baseline -> guard returns null and ledger remains intact!
+    agent.momentumAgents.resetSessionPnl()
+    assert.equal(agent.checkEntryGuards(cfg.symbols[0], new Date()), null)
+    assert.equal(store.getLedger(10).length, 1)
+
+    // 3) maxProfitPerTradeInr (₹2500) auto-books when live MTM reaches >= ₹2500
+    const rEnter = await agent.momentumAgents.runSymbol('GOLD', { manual: true })
+    assert.equal(rEnter.agent.lastResult.tradeExecuted, true)
+    const openPos = store.getPosition('GOLD')
+    assert.ok(openPos)
+    const capHit = checkStopTarget(openPos, { t: nowBarTime, open: openPos.entryPrice, high: openPos.entryPrice + 50, low: openPos.entryPrice, close: openPos.entryPrice + 50 }, openPos.entryPrice + 50, { maxProfitPerTradeInr: 2500, liveMtm: 2600 })
+    assert.ok(capHit && capHit.reason === 'MAX_PROFIT_CAP')
+
+    agent.momentumAgents.stopAllTimers()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 console.log(`\n${passed} momentum-agent tests passed`)

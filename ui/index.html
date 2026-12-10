@@ -344,6 +344,33 @@
         <button class="btn" style="padding:3px 8px" onclick="closeSettings()">✕</button>
       </div>
       <div style="display:flex;flex-direction:column;gap:12px">
+        <div style="padding:10px;border-radius:8px;background:#0b111c;border:1px solid var(--border2);display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="small" style="font-weight:700;color:#f1f5f9">Risk Hard-Stops &amp; Profit Limits</span>
+            <span id="riskGuardStatusText" class="small mono muted"></span>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <label class="small muted">Day Hard Stop (₹ Loss, 0=off)
+              <input id="riskDailyLossInrInput" type="number" min="0" step="100" class="input" placeholder="e.g. 2500" style="width:100%;margin-top:3px" />
+            </label>
+            <label class="small muted">Day Hard Stop (% Equity, 0=off)
+              <input id="riskDailyLossPctInput" type="number" min="0" max="50" step="0.5" class="input" placeholder="6" style="width:100%;margin-top:3px" />
+            </label>
+            <label class="small muted">Max Losses / Day (0=off)
+              <input id="riskMaxDailyLossesInput" type="number" min="0" max="20" step="1" class="input" placeholder="3" style="width:100%;margin-top:3px" />
+            </label>
+            <label class="small muted">Min Profit Needed / Trade (₹)
+              <input id="riskMinProfitInrInput" type="number" min="0" step="100" class="input" placeholder="1000" style="width:100%;margin-top:3px" />
+            </label>
+            <label class="small muted" style="grid-column:1 / -1">Max Profit Target Cap / Trade (₹, 0=use chart TP)
+              <input id="riskMaxProfitInrInput" type="number" min="0" step="100" class="input" placeholder="0 (auto-book when live MTM reaches ₹)" style="width:100%;margin-top:3px" />
+            </label>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn primary" onclick="saveRiskLimits()">Save Risk Limits</button>
+            <button class="btn" onclick="resetDailyGuardNow()">↺ Reset Today's Day Stop</button>
+          </div>
+        </div>
         <div>
           <div class="small muted" style="margin-bottom:4px">AI Gate Mode</div>
           <div style="display:flex;gap:6px">
@@ -1548,8 +1575,50 @@ window.runBacktest = async () => {
   if (!state.symbol) return
   try { state.backtest = await api(`/api/backtest?symbol=${encodeURIComponent(state.symbol)}`); renderDrawer() } catch (e) { showError(e.message) }
 }
-window.openSettings = () => document.getElementById('settingsModal').classList.add('open')
+function syncRiskSettingsModal() {
+  const r = state.status?.risk || {}
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el && !el.matches(':focus')) el.value = v ?? '' }
+  setVal('riskDailyLossInrInput', r.dailyMaxLossInr ?? 0)
+  setVal('riskDailyLossPctInput', r.dailyMaxLossPct ?? 6)
+  setVal('riskMaxDailyLossesInput', r.maxDailyLosses ?? 3)
+  setVal('riskMinProfitInrInput', r.minExpectedProfitInr ?? 1000)
+  setVal('riskMaxProfitInrInput', r.maxProfitPerTradeInr ?? 0)
+  const stEl = document.getElementById('riskGuardStatusText')
+  if (stEl) {
+    const p = Number(r.todayPnl) || 0
+    stEl.innerHTML = `Day Guard P&amp;L: <b class="${p >= 0 ? 'green' : 'red'}">${inr(p)}</b> · Losses: ${r.todayLosses || 0}/${r.maxDailyLosses || '∞'}`
+  }
+}
+window.openSettings = () => {
+  syncRiskSettingsModal()
+  document.getElementById('settingsModal').classList.add('open')
+}
 window.closeSettings = () => document.getElementById('settingsModal').classList.remove('open')
+window.saveRiskLimits = async () => {
+  try {
+    const payload = {
+      dailyMaxLossInr: Number(document.getElementById('riskDailyLossInrInput').value) || 0,
+      dailyMaxLossPct: Number(document.getElementById('riskDailyLossPctInput').value) || 0,
+      maxDailyLosses: Number(document.getElementById('riskMaxDailyLossesInput').value) || 0,
+      minExpectedProfitInr: Number(document.getElementById('riskMinProfitInrInput').value) || 0,
+      maxProfitPerTradeInr: Number(document.getElementById('riskMaxProfitInrInput').value) || 0
+    }
+    const r = await api('/api/risk/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+    if (state.status) state.status.risk = r.risk
+    syncRiskSettingsModal()
+    toast('Risk Limits Saved', `Day Stop ₹${payload.dailyMaxLossInr || 'OFF'} / ${payload.dailyMaxLossPct}% · Min ₹${payload.minExpectedProfitInr} · Cap ₹${payload.maxProfitPerTradeInr || 'TP'}`)
+    await refreshAll()
+  } catch (e) { showError(e.message) }
+}
+window.resetDailyGuardNow = async () => {
+  try {
+    const r = await api('/api/risk/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resetDailyGuard: true }) })
+    if (state.status) state.status.risk = r.risk
+    syncRiskSettingsModal()
+    toast('Day Guard Reset', 'Cleared today’s prior loss baseline — ready for fresh setups')
+    await refreshAll()
+  } catch (e) { showError(e.message) }
+}
 window.dismissIncident = async () => {
   try { await api('/api/incident/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); document.getElementById('incidentBanner').style.display = 'none' } catch {}
 }
