@@ -543,5 +543,38 @@ await test('Commodity ROI floor allows 3x commodity scalps above minCommodityExp
   rmSync(cDir, { recursive: true, force: true })
 })
 
+await test('Agent enforces option riskPerTradePercent cap, maxOptionRiskOverBudgetMult, and maxDailyLosses circuit breaker', async () => {
+  const rDir = mkdtempSync(path.join(os.tmpdir(), 'trading-riskcap-'))
+  const rStore = new Store(path.join(rDir, 'state.json'))
+  rStore.setEquity(80000)
+  const rCfg = {
+    ...config,
+    wallet: { startingEquity: 80000, currency: 'INR', riskPerTradePercent: 1.5, maxLeverage: 1.5, optionMode: true },
+    risk: { ...config.risk, minExpectedRoiPct: 12, maxPortfolioRiskPercent: 8, maxDailyLosses: 3, maxOptionRiskOverBudgetMult: 2.2, stopAtrMult: 2.0, takeProfitRMult: 2.2 },
+    symbols: [{ id: 'NIFTY50', type: 'index', currency: 'INR', optionLotSize: 75, optionStep: 50, hours: { open: '00:00', close: '23:59', tz: '+00:00' }, holidays: [] }]
+  }
+  const rAgent = new Agent({ config: rCfg, store: rStore, provider: { getBars: async () => makeBars(30) }, telegram: null })
+  // With equity=80,000 and 1.5% risk=₹1,200, a huge atr=120 gives 1-lot risk=75*240*0.5=₹9,000 (> 2.2 * ₹1,200) -> MUST be skipped
+  await rAgent.emitEntry(rCfg.symbols[0], makeBars(30), null, { close: 25800, atr: 120, direction: 'long', t: new Date().toISOString() }, new Date(), { score: 88 })
+  assert.equal(rStore.getPosition('NIFTY50'), null, 'oversized 1-lot option exceeding 2.2x risk budget must be skipped')
+
+  // Normal tighter stop atr=25 -> SL=50pts -> 1-lot risk=75*50*0.5=₹1,875 (<= 2.2 * ₹1,200 = ₹2,640) -> enters strictly 1 lot (not 2+ lots!)
+  await rAgent.emitEntry(rCfg.symbols[0], makeBars(30), null, { close: 25800, atr: 25, direction: 'long', t: new Date().toISOString() }, new Date(), { score: 88 })
+  const p = rStore.getPosition('NIFTY50')
+  assert.ok(p && p.optionLots === 1, `expected 1 lot strictly under 1.5% risk budget, got ${p?.optionLots}`)
+
+  // Simulate 3 closed losses today -> 4th cycle MUST block via maxDailyLosses=3 circuit breaker
+  rStore.setPosition('NIFTY50', null)
+  const todayIso = '2026-12-10T06:00:00.000Z'
+  for (let i = 1; i <= 3; i++) {
+    rStore.upsertLedger({ id: `L${i}`, symbol: 'NIFTY50', direction: 'long', status: 'closed', exitAt: todayIso, netPnl: -900 })
+  }
+  assert.equal(rAgent.todayClosedLosses(new Date('2026-12-10T07:00:00.000Z')), 3)
+  await rAgent.processSymbol(rCfg.symbols[0], new Date('2026-12-10T07:00:00.000Z'))
+  assert.equal(rStore.getPosition('NIFTY50'), null, '4th entry must be blocked after 3 losses today')
+
+  rmSync(rDir, { recursive: true, force: true })
+})
+
 rmSync(dir, { recursive: true, force: true })
 console.log(`\n${passed} agent tests passed`)
