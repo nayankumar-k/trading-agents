@@ -425,6 +425,10 @@ await test('fitPromptToBudget & underPolicy preserve MEM/PAT under 2 chars/token
     assert.equal(calls.length, 3)
     assert.ok(calls[1].predict > calls[0].predict, 'underPolicy doubled num_predict on truncated JSON')
     assert.ok(calls[2].len <= calls[1].len, 'underPolicy shrunk context on overflow')
+    store.setRuntime({ aiMode: 'VETO_ACTIVE' })
+    const swapped = analyst.setConfig({ mode: 'ADVISORY' })
+    assert.equal(swapped.mode, 'ADVISORY')
+    assert.equal(analyst.mode, 'ADVISORY')
   } finally {
     globalThis.fetch = origFetch
     rmSync(rDir, { recursive: true, force: true })
