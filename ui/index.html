@@ -652,10 +652,12 @@ function renderDrawer() {
       </tbody></table>
     `
   } else if (state.tab === 'agents') {
-    const ma = state.status?.momentumAgents || { items: [], activeCount: 0, totalRuns: 0, totalAlerts: 0, minIgnitionScore: 65 }
+    const ma = state.status?.momentumAgents || { items: [], activeCount: 0, totalRuns: 0, totalAlerts: 0, minIgnitionScore: 65, tradeMinScore: 76, quantFastTrackScore: 84, totalSessionNetPnl: 0 }
     const items = ma.items || []
     const indices = items.filter((i) => i.type === 'index')
     const commodities = items.filter((i) => i.type !== 'index')
+    const sessPnl = Number(ma.totalSessionNetPnl) || 0
+    const allTimePnl = Number(ma.totalAllTimeNetPnl) || 0
     const renderAgentCard = (a) => {
       const r = a.lastResult || {}
       const ai = r.aiConfirm || null
@@ -663,24 +665,35 @@ function renderDrawer() {
       const dir = String(r.direction || 'neutral').toUpperCase()
       const nextSec = a.nextRunAt ? Math.max(0, Math.round((Date.parse(a.nextRunAt) - Date.now()) / 1000)) : null
       const pCls = phase === 'IGNITION' ? 'b-green' : phase === 'PRE_MOMENTUM' ? 'b-amber' : phase === 'COILING' ? 'b-blue' : 'b-muted'
-      const aiCls = !ai ? 'b-muted' : ai.verdict === 'APPROVE' ? 'b-green' : ai.verdict === 'VETO' ? 'b-red' : ai.verdict === 'CAUTION' ? 'b-amber' : 'b-muted'
+      const aiCls = !ai ? 'b-muted' : ai.verdict === 'APPROVE' ? 'b-green' : ai.verdict === 'VETO' ? 'b-red' : ai.verdict === 'CAUTION' || ai.verdict === 'PENDING' ? 'b-amber' : 'b-muted'
+      const sEff = Number(a.sessionEffectivePnl) || 0
+      const tEff = Number(a.totalEffectivePnl) || 0
+      const ts = r.tradeStatus || ''
+      const tsCls = ts.startsWith('EXECUTED') || ts.startsWith('HOLDING') ? 'b-green' : ts === 'AI_VETO' || ts.startsWith('SKIPPED') ? 'b-amber' : 'b-muted'
       return `
         <div style="background:#0b111c;border:1px solid ${a.enabled ? 'rgba(34,197,94,0.45)' : 'var(--border)'};border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-            <div style="display:flex;align-items:center;gap:6px">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
               <strong style="font-size:13.5px;cursor:pointer" onclick="selectSymbol('${a.symbol}')">${esc(a.symbol)}</strong>
               <span class="badge ${a.enabled ? 'b-green' : 'b-muted'}">${a.enabled ? '1m ACTIVE' : 'STOPPED'}</span>
+              ${a.openPosition ? `<span class="badge b-blue">OPEN ${esc(a.openPosition.side.toUpperCase())} ${inr(a.openPosition.mtm)}</span>` : ''}
               ${a.running ? '<span class="badge b-blue">SCANNING...</span>' : ''}
             </div>
-            <div style="display:flex;gap:5px">
+            <div style="display:flex;gap:5px;flex-wrap:wrap">
+              <button class="btn ${a.autoTrade ? 'active' : ''}" style="padding:3px 8px;font-size:10.5px" onclick="toggleMomoAutoTrade('${a.symbol}', ${!a.autoTrade})" title="Auto-execute trades on Quant fast-track or AI confirmation">${a.autoTrade ? '🤖 Auto-Trade ON' : '🔔 Alerts Only'}</button>
               <button class="btn ${a.enabled ? 'danger' : 'primary'}" style="padding:3px 9px;font-size:11px" onclick="toggleMomoAgent('${a.symbol}')">${a.enabled ? '⏹ Stop' : '▶ Start 1m'}</button>
-              <button class="btn" style="padding:3px 9px;font-size:11px" onclick="runMomoNow('${a.symbol}')" title="Run immediate 1m pre-momentum + LLM check">⚡ Scan Now</button>
+              <button class="btn" style="padding:3px 9px;font-size:11px" onclick="runMomoNow('${a.symbol}')" title="Run immediate 1m pre-momentum + LLM + Auto-Trade check">⚡ Scan</button>
             </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:var(--panel);border:1px solid var(--border);font-size:11.5px;flex-wrap:wrap">
+            <span>Since Running: <b class="mono ${sEff >= 0 ? 'green' : 'red'}">${inr(sEff)}</b> <span class="muted mono">(${a.sessionWins || 0}W/${a.sessionLosses || 0}L)</span></span>
+            <span class="muted">Overall: <b class="mono ${tEff >= 0 ? 'green' : 'red'}">${inr(tEff)}</b> <span class="mono">(${a.totalTrades || 0}T)</span></span>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
             <span class="badge ${pCls}">${esc(phase)}</span>
             ${r.direction && r.direction !== 'neutral' ? `<span class="badge ${dir === 'LONG' ? 'b-green' : 'b-red'}">${dir}</span>` : ''}
             ${r.ignitionScore != null ? `<span class="badge b-violet">Ignition ${r.ignitionScore}/100</span>` : ''}
+            ${ts && ts !== 'WATCHING' ? `<span class="badge ${tsCls}">${esc(ts)}</span>` : ''}
             ${r.price != null ? `<span class="mono small">Spot ${fmt(r.price)}</span>` : ''}
           </div>
           ${r.triggerPrice != null ? `<div class="small mono muted">Trig <b>${fmt(r.triggerPrice)}</b> · SL <b class="red">${fmt(r.stopLoss)}</b> · T1 <b class="green">${fmt(r.target1)}</b> · T2 ${fmt(r.target2)} · R:R <b>${r.rewardToRisk ?? '—'}:1</b>${r.optionHint ? ` · <span class="blue">${esc(r.optionHint)}</span>` : ''}</div>` : ''}
@@ -703,7 +716,7 @@ function renderDrawer() {
             ${ai.invalidation ? `<div class="muted mono" style="margin-top:2px">Invalidation: ${esc(ai.invalidation)}</div>` : ''}
           </div>` : ''}
           <div class="small muted mono" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
-            <span>Scans:${a.runsCount || 0} · Alerts:${a.alertsSent || 0}${r.notified ? ' · 🔔 Sent' : ''}</span>
+            <span>Scans:${a.runsCount || 0} · Trades:${a.tradesExecuted || 0} · Alerts:${a.alertsSent || 0}</span>
             <span>${a.lastRunAt ? `Last ${esc(a.lastRunAt.slice(11, 19))}Z` : 'Never'}${nextSec != null ? ` · Next <span class="momoCountdown" data-next="${esc(a.nextRunAt)}">${nextSec}s</span>` : ''}</span>
           </div>
           ${a.lastError ? `<div class="small red">Err: ${esc(a.lastError)}</div>` : ''}
@@ -711,15 +724,36 @@ function renderDrawer() {
       `
     }
     body.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;padding:11px 13px;background:#0b111c;border:1px solid var(--border2);border-radius:9px">
+        <div>
+          <div class="small muted">Agents P&amp;L Since Running (${ma.sessionStartedAt ? esc(ma.sessionStartedAt.slice(0, 16).replace('T', ' ')) + 'Z' : '—'})</div>
+          <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-top:2px">
+            <span class="mono ${sessPnl >= 0 ? 'green' : 'red'}" style="font-size:20px;font-weight:800">${sessPnl >= 0 ? '+' : ''}${inr(sessPnl)}</span>
+            <span class="small muted mono">Realized: <b>${inr(ma.totalSessionRealizedPnl || 0)}</b> · Open MTM: <b class="${(ma.totalOpenMtm || 0) >= 0 ? 'green' : 'red'}">${inr(ma.totalOpenMtm || 0)}</b> · ${ma.totalSessionWins || 0}W/${ma.totalSessionLosses || 0}L (${ma.totalSessionTrades || 0}T)</span>
+            <span class="small muted mono">All-Time: <b class="${allTimePnl >= 0 ? 'green' : 'red'}">${inr(allTimePnl)}</b></span>
+          </div>
+        </div>
+        <button class="btn" style="padding:5px 10px;font-size:11px" onclick="resetMomoSessionPnl()">↺ Reset Session P&amp;L</button>
+      </div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:#0b111c;border:1px solid var(--border2);border-radius:9px">
         <div>
-          <div style="font-weight:700;font-size:13px">Per-Symbol 1-Minute Pre-Momentum Agents</div>
-          <div class="small muted">Runs every 60s per armed symbol to spot BB squeeze, EMA compression, coil &amp; volume ignition before breakout — confirms via LLM, then alerts Telegram + UI.</div>
+          <div style="font-weight:700;font-size:13px">Per-Symbol 1-Minute Pre-Momentum Algo Agents</div>
+          <div class="small muted">Runs every 60s · Auto-trades on AI approval or Quant 100% Fast-Track (delayed/offline AI runs async without blocking entry).</div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <label class="small muted">Min Score:
-            <select class="input" style="padding:4px 7px;font-size:11px;margin-left:4px" onchange="setMomoThreshold(this.value)">
-              ${[55, 60, 65, 70, 75].map((v) => `<option value="${v}" ${(ma.minIgnitionScore || 65) === v ? 'selected' : ''}>${v}/100</option>`).join('')}
+          <label class="small muted">Alert:
+            <select class="input" style="padding:4px 6px;font-size:11px;margin-left:3px" onchange="setMomoSettings({ minIgnitionScore: Number(this.value) })">
+              ${[55, 60, 65, 70, 75].map((v) => `<option value="${v}" ${(ma.minIgnitionScore || 65) === v ? 'selected' : ''}>${v}+</option>`).join('')}
+            </select>
+          </label>
+          <label class="small muted">Trade:
+            <select class="input" style="padding:4px 6px;font-size:11px;margin-left:3px" onchange="setMomoSettings({ tradeMinScore: Number(this.value) })">
+              ${[70, 74, 76, 80, 84].map((v) => `<option value="${v}" ${(ma.tradeMinScore || 76) === v ? 'selected' : ''}>${v}+</option>`).join('')}
+            </select>
+          </label>
+          <label class="small muted">Quant 100%:
+            <select class="input" style="padding:4px 6px;font-size:11px;margin-left:3px" onchange="setMomoSettings({ quantFastTrackScore: Number(this.value) })">
+              ${[80, 84, 88, 92].map((v) => `<option value="${v}" ${(ma.quantFastTrackScore || 84) === v ? 'selected' : ''}>${v}+</option>`).join('')}
             </select>
           </label>
           <button class="btn primary" style="padding:5px 11px;font-size:11.5px" onclick="bulkMomoAgents('start_all')">▶ Start All Open</button>
@@ -998,10 +1032,20 @@ window.bulkMomoAgents = async (action) => {
     await refreshAll()
   } catch (e) { showError(e.message) }
 }
-window.setMomoThreshold = async (val) => {
+window.setMomoSettings = async (patch) => {
   try {
-    await api('/api/momentum-agents/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ minIgnitionScore: Number(val) }) })
-    toast('1m Threshold Updated', `Min ignition score set to ${val}/100`)
+    await api('/api/momentum-agents/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) })
+    toast('1m Agent Settings Updated', Object.entries(patch).map(([k, v]) => `${k}: ${v}`).join(' · '))
+    await refreshAll()
+  } catch (e) { showError(e.message) }
+}
+window.toggleMomoAutoTrade = async (sym, autoTrade) => {
+  await window.setMomoSettings({ symbol: sym, autoTrade })
+}
+window.resetMomoSessionPnl = async () => {
+  try {
+    await api('/api/momentum-agents/reset-pnl', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    toast('Session P&L Reset', 'Tracking running profit/loss from now')
     await refreshAll()
   } catch (e) { showError(e.message) }
 }

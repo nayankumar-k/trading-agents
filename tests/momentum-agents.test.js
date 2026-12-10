@@ -4,6 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { Store } from '../lib/store.js'
 import { NotificationHub } from '../lib/notify.js'
+import { Agent } from '../lib/agent.js'
+import { TelegramBot } from '../lib/telegram.js'
 import { withIndicators } from '../lib/strategy.js'
 import { computeVolumeSupportResistance } from '../lib/patterns.js'
 import { detectPreMomentum, MomentumAgentManager } from '../lib/momentum-agents.js'
@@ -148,7 +150,7 @@ await test('MomentumAgentManager runs per-symbol 1m agent, asks LLM, notifies on
     let aiCalls = 0
     let aiVerdict = 'APPROVE'
     const ai = {
-      mode: 'ADVISORY',
+      mode: 'VETO_ACTIVE',
       model: 'qwen2.5:1.5b',
       analyzeSetup: async () => {
         aiCalls++
@@ -157,6 +159,8 @@ await test('MomentumAgentManager runs per-symbol 1m agent, asks LLM, notifies on
     }
 
     const mgr = new MomentumAgentManager({ config: cfg, store, provider, ai, notify })
+    let mgr2 = null
+    try {
 
     // 1) Start ONLY NIFTY50: asks LLM once, notifies once; GOLD remains untouched/disabled
     const sRes = await mgr.startSymbol('NIFTY50', { intervalMs: 60_000, runNow: true })
@@ -184,12 +188,122 @@ await test('MomentumAgentManager runs per-symbol 1m agent, asks LLM, notifies on
 
     // 4) Enabled symbols persist across restart
     mgr.stopAllTimers()
-    const mgr2 = new MomentumAgentManager({ config: cfg, store, provider, ai, notify })
+    mgr2 = new MomentumAgentManager({ config: cfg, store, provider, ai, notify })
     assert.equal(mgr2.getStatus().activeCount, 1)
     assert.equal(mgr2.getStatus().items.find((i) => i.symbol === 'NIFTY50').enabled, true)
     assert.equal(mgr2.getStatus().items.find((i) => i.symbol === 'GOLD').enabled, false)
     mgr2.stopSymbol('NIFTY50')
-    mgr2.stopAllTimers()
+    } finally {
+      mgr.stopAllTimers()
+      mgr2?.stopAllTimers()
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await test('Agent auto-trades on Quant 100% Fast-Track even when AI delays, delivers async AI answer, tracks session P&L, and relies 99% on Quant when AI is offline', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'momo-exec-'))
+  try {
+    const store = new Store(path.join(dir, 'state.json'))
+    const cfg = {
+      symbols: [
+        { id: 'GOLD', type: 'commodity', currency: 'INR', hours: { open: '00:00', close: '23:59', tz: '+00:00' }, holidays: [] }
+      ],
+      wallet: { startingEquity: 100000, currency: 'INR', riskPerTradePercent: 2, maxLeverage: 3, optionMode: false },
+      risk: { stopLossPct: 2, takeProfitPct: 4, stopAtrMult: 2.0, takeProfitRMult: 2.0, minStopPct: 0.25, maxOpenPositions: 1, maxPortfolioRiskPercent: 8, autoExecute: true, minCommodityExpectedRoiPct: 0.1, minExpectedProfitInr: 10 },
+      charges: { brokerFlatFee: 40, exchangePct: 0.05, sttPct: 0.025, gstPct: 18 },
+      monitoring: { skipOutsideHours: false, pollMs: 60000, fastPollMs: 15000 },
+      notifications: { telegramEnabled: false },
+      ai: { mode: 'VETO_ACTIVE', cautionSizeMultiplier: 0.5 }
+    }
+    const notify = new NotificationHub({ config: cfg, store })
+    const squeezeBars = makeSqueezeBreakout1mBars()
+    const provider = {
+      getResearchBars: async () => ({ bars: squeezeBars, interval: '1m' }),
+      getUsdInr: async () => ({ rate: 1, live: true })
+    }
+    const delayedAi = {
+      mode: 'VETO_ACTIVE',
+      model: 'qwen2.5:1.5b',
+      analyzeSetup: async () => {
+        await new Promise((r) => setTimeout(r, 180))
+        return { status: 'OK', model: 'qwen2.5:1.5b', verdict: 'APPROVE', thesis: 'Delayed LLM confirms coil', latencyMs: 180 }
+      },
+      reviewClosedTrade: async () => null
+    }
+    const agent = new Agent({ config: cfg, store, provider, ai: delayedAi, notify })
+    agent.momentumAgents.setSettings({ aiFastWaitMs: 30, quantFastTrackScore: 80, tradeMinScore: 72 })
+
+    // 1) Quant 100% fast-track enters BEFORE slow 180ms AI returns
+    const rFast = await agent.momentumAgents.runSymbol('GOLD', { manual: true })
+    assert.equal(rFast.ok, true)
+    assert.equal(rFast.agent.lastResult.tradeExecuted, true, `expected fast-track execution, got status=${rFast.agent.lastResult.tradeStatus}`)
+    assert.equal(rFast.agent.lastResult.tradeStatus, 'EXECUTED_QUANT_FASTTRACK')
+    assert.equal(rFast.agent.lastResult.aiConfirm.verdict, 'PENDING')
+    const openPos = store.getPosition('GOLD')
+    assert.ok(openPos && openPos.status === 'long', 'open position should exist right after fast-track')
+    assert.equal(agent.momentumAgents.getStatus().items[0].openPosition.side, 'long')
+
+    // 2) Wait for delayed AI to arrive asynchronously and confirm
+    await new Promise((r) => setTimeout(r, 260))
+    assert.equal(agent.momentumAgents.getStatus().items[0].lastResult.aiConfirm.verdict, 'APPROVE')
+    assert.ok(notify.getAlerts(20).some((a) => a.kind === 'AI_FOLLOWUP'), 'delayed AI should emit AI_FOLLOWUP notification')
+
+    // 3) Exit trade at +2% profit -> session P&L ("since running") updates immediately
+    const winExit = agent.emitExit(cfg.symbols[0], [], store.getPosition('GOLD'), { t: new Date().toISOString(), close: openPos.entryPrice * 1.02 }, new Date(), { price: openPos.entryPrice * 1.02, reason: 'TAKE_PROFIT' })
+    assert.ok(winExit.netPnl > 0)
+    const stAfter = agent.momentumAgents.getStatus()
+    assert.equal(stAfter.totalSessionTrades, 1)
+    assert.equal(stAfter.totalSessionWins, 1)
+    assert.ok(stAfter.totalSessionNetPnl > 0, `expected positive session P&L, got ${stAfter.totalSessionNetPnl}`)
+
+    // 4) Reset session P&L keeps all-time net while resetting session counter
+    const resetSt = agent.momentumAgents.resetSessionPnl()
+    assert.equal(resetSt.totalSessionTrades, 0)
+    assert.equal(resetSt.totalSessionNetPnl, 0)
+    assert.ok(resetSt.totalAllTimeNetPnl > 0)
+
+    // 5) AI offline / UNAVAILABLE -> relies 99% on Quant and executes
+    store.setCooldown('GOLD', null)
+    delayedAi.analyzeSetup = async () => ({ status: 'UNAVAILABLE', model: 'qwen2.5:1.5b', verdict: 'APPROVE', thesis: 'AI offline — falling back to quant', latencyMs: 0 })
+    const rOff = await agent.momentumAgents.runSymbol('GOLD', { manual: true })
+    assert.equal(rOff.agent.lastResult.tradeExecuted, true)
+    assert.ok(store.getPosition('GOLD'), 'should execute using 99% Quant when AI is unavailable')
+
+    agent.momentumAgents.stopAllTimers()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await test('TelegramBot.sendRichAlert formats scannable bold numbers & agent running P&L', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tg-bold-'))
+  try {
+    const store = new Store(path.join(dir, 'state.json'))
+    const bot = new TelegramBot({ store, config: { telegram: { token: 't123', chatId: 'c456', tokenEnv: 'NONE_ENV' } } })
+    let sentHtml = ''
+    bot.sendMessage = async (text) => { sentHtml = text; return { ok: true } }
+    await bot.sendRichAlert({
+      kind: 'EXIT',
+      symbol: 'BANKNIFTY',
+      headline: '✅ EXIT BANKNIFTY [TAKE_PROFIT] · Profit Booked +₹2,380.50',
+      entryPrice: 64120,
+      exitPrice: 64320,
+      stopLoss: 64040,
+      target1: 64320,
+      bookedPnlInr: 2380.5,
+      chargesInr: 118.2,
+      expectedProfitInr: 2400,
+      walletEquity: 77709.93,
+      agentSessionPnl: 3420.5,
+      aiVerdict: 'APPROVE',
+      aiThesis: 'Clean trend ride'
+    })
+    assert.ok(!sentHtml.includes('<code>'), 'should use bold instead of code blocks')
+    assert.ok(sentHtml.includes('<b>64,120.00</b>') && sentHtml.includes('<b>64,320.00</b>'))
+    assert.ok(sentHtml.includes('<b>+₹2,380.50</b>'))
+    assert.ok(sentHtml.includes('Agent Running P&amp;L: <b>+₹3,420.50</b>'))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
