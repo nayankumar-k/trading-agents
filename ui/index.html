@@ -815,13 +815,13 @@ function renderAgentBoard() {
           <span class="muted">Overall: <b class="mono ${tEff >= 0 ? 'green' : 'red'}">${tEff >= 0 ? '+' : ''}${inr(tEff)}</b> <span class="mono">(${a.totalTrades || 0}T)</span></span>
         </div>
 
-        ${openPos ? renderTradeGaugeHtml(openPos) : ''}
+        ${openPos ? renderTradeGaugeHtml(openPos) : (isOpen && r.triggerPrice != null && r.stopLoss != null && (r.target1 != null || r.target2 != null) ? renderTradeGaugeHtml(buildSetupPreviewPos(r, livePx), { isPreview: true }) : '')}
 
         ${!openPos && r.optionPlan?.selected ? `<div class="small mono" style="padding:5px 8px;border-radius:6px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28)">
           <b class="blue">${esc(r.optionPlan.selected.strikeName)}</b> (1L=${r.optionPlan.lotSize} · Δ ${r.optionPlan.selected.delta}) · Ent <b>₹${fmt(r.optionPlan.selected.estPremium)}</b> · SL <b class="red">₹${fmt(r.optionPlan.selected.optionSlPrem)}</b> · TP <b class="green">₹${fmt(r.optionPlan.selected.optionTpPrem)}</b>
         </div>` : ''}
 
-        ${!openPos && r.triggerPrice != null ? `<div class="small mono muted">Trig <b>${fmt(r.triggerPrice)}</b> · SL <b class="red">${fmt(r.stopLoss)}</b> · T1 <b class="green">${fmt(r.target1)}</b> · R:R <b>${r.rewardToRisk ?? '—'}:1</b></div>` : ''}
+        ${!openPos && r.triggerPrice != null && !isOpen ? `<div class="small mono muted">Trig <b>${fmt(r.triggerPrice)}</b> · SL <b class="red">${fmt(r.stopLoss)}</b> · T1 <b class="green">${fmt(r.target1)}</b> · R:R <b>${r.rewardToRisk ?? '—'}:1</b></div>` : ''}
 
         ${(r.nearestSupport || r.nearestResistance) ? `<div class="small mono" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:4px 7px;border-radius:6px;background:var(--panel);border:1px solid var(--border)">
           <span class="green">Sup ${r.nearestSupport ? `${esc(r.nearestSupport.source)} ${fmt(r.nearestSupport.price)}` : '—'}</span>
@@ -866,7 +866,42 @@ function renderAgentBoard() {
   gridEl.innerHTML = sections.join('')
 }
 
-function renderTradeGaugeHtml(pos, { compact = false } = {}) {
+function buildSetupPreviewPos(plan, curPx) {
+  const trig = Number(plan.triggerPrice || plan.entryPrice || curPx)
+  const sl = Number(plan.stopLoss)
+  const tp = Number(plan.target1 ?? plan.takeProfit ?? plan.target2)
+  const dir = String(plan.direction || plan.status || 'long').toLowerCase()
+  const isShort = dir === 'short'
+  const px = Number.isFinite(Number(curPx)) && Number(curPx) > 0 ? Number(curPx) : trig
+  const fav = isShort ? (trig - px) : (px - trig)
+  const slDist = Math.abs(trig - sl)
+  const tpDist = Math.abs(tp - trig)
+  let barFillPct = 50
+  if (fav >= 0) barFillPct = tpDist > 0 ? Math.min(100, 50 + (fav / tpDist) * 50) : 50
+  else barFillPct = slDist > 0 ? Math.max(0, 50 - (Math.abs(fav) / slDist) * 50) : 50
+  const tpProgressPct = fav >= 0 && tpDist > 0 ? Math.round((fav / tpDist) * 1000) / 10 : (slDist > 0 ? Math.round((fav / slDist) * 1000) / 10 : 0)
+  const distToTp = isShort ? (px - tp) : (tp - px)
+  const distToSl = isShort ? (sl - px) : (px - sl)
+  const proximityTag = tpProgressPct >= 0 ? '⚡ TRIGGER ACTIVE' : (tpProgressPct <= -70 ? '🚨 NEAR SL' : '⏳ SETUP TRACK')
+  const proximityTone = tpProgressPct >= 0 ? 'green' : (tpProgressPct <= -70 ? 'red' : 'blue')
+  return {
+    status: dir,
+    entryPrice: trig,
+    stopLoss: sl,
+    takeProfit: tp,
+    currentPrice: px,
+    hasLivePrice: Number.isFinite(Number(curPx)) && Number(curPx) > 0,
+    moveFromEntry: Math.round(fav * 100) / 100,
+    distToTp: Math.round(distToTp * 100) / 100,
+    distToSl: Math.round(distToSl * 100) / 100,
+    barFillPct: Math.round(barFillPct * 10) / 10,
+    tpProgressPct,
+    proximityTag,
+    proximityTone
+  }
+}
+
+function renderTradeGaugeHtml(pos, { compact = false, isPreview = false } = {}) {
   if (!pos) return ''
   const side = String(pos.status || pos.side || 'long').toLowerCase()
   const entry = Number(pos.entryPrice)
@@ -889,17 +924,17 @@ function renderTradeGaugeHtml(pos, { compact = false } = {}) {
   const tagCls = tone === 'green' ? 'b-green' : tone === 'red' ? 'b-red' : tone === 'amber' ? 'b-amber' : tone === 'blue' ? 'b-blue' : 'b-muted'
   const movePts = Number(pos.moveFromEntry) || 0
   const moveSign = movePts >= 0 ? '+' : ''
-  const mtmVal = Number(pos.mtm ?? pos.unrealizedPnl)
-  const netVal = Number(pos.netMtm)
-  const rVal = Number(pos.currentR)
+  const mtmVal = isPreview ? NaN : Number(pos.mtm ?? pos.unrealizedPnl)
+  const netVal = isPreview ? NaN : Number(pos.netMtm)
+  const rVal = isPreview ? NaN : Number(pos.currentR)
   const tpProg = Number(pos.tpProgressPct) || 0
   const distTp = Number(pos.distToTp)
   const distSl = Number(pos.distToSl)
-  const maxLossInr = Number(pos.maxLossInr ?? pos.riskAmount)
-  const targetProfitInr = Number(pos.targetProfitInr)
-  const inrToTarget = Number(pos.inrToTarget)
-  const inrCushionToSl = Number(pos.inrCushionToSl)
-  const heldStr = pos.heldMinutes != null ? `⏱ ${pos.heldMinutes}m` : ''
+  const maxLossInr = isPreview ? NaN : Number(pos.maxLossInr ?? pos.riskAmount)
+  const targetProfitInr = isPreview ? NaN : Number(pos.targetProfitInr)
+  const inrToTarget = isPreview ? NaN : Number(pos.inrToTarget)
+  const inrCushionToSl = isPreview ? NaN : Number(pos.inrCushionToSl)
+  const heldStr = !isPreview && pos.heldMinutes != null ? `⏱ ${pos.heldMinutes}m` : ''
 
   const tpPtsTxt = Number.isFinite(distTp) ? (distTp <= 0 ? 'HIT' : `${fmt(distTp)} pts`) : '—'
   const slPtsTxt = Number.isFinite(distSl) ? (distSl <= 0 ? 'AT SL' : `${fmt(distSl)} pts`) : '—'
@@ -907,7 +942,7 @@ function renderTradeGaugeHtml(pos, { compact = false } = {}) {
     ? `<span class="green">${fmt(tpProg, 1)}% to TP</span>`
     : `<span class="red">${fmt(Math.abs(tpProg), 1)}% to SL</span>`
 
-  const optHtml = pos.optionEntryPrem ? `
+  const optHtml = !isPreview && pos.optionEntryPrem ? `
     <div class="tgDistRow mono" style="padding-top:4px;border-top:1px dashed rgba(56,189,248,0.22);color:#bae6fd">
       <span><b class="blue">${esc(pos.optionSymbol || pos.optionStrike || 'OPTION')}</b> · Live <b>₹${fmt(pos.optionLivePrem ?? pos.optionEntryPrem)}</b> <span class="muted">(Ent ₹${fmt(pos.optionEntryPrem)}${pos.optionPremMovePct != null ? ` ${pos.optionPremMovePct >= 0 ? '+' : ''}${fmt(pos.optionPremMovePct, 1)}%` : ''})</span></span>
       ${pos.optionTpPrem ? `<span>SL <b class="red">₹${fmt(pos.optionSlPrem)}</b> · TP <b class="green">₹${fmt(pos.optionTpPrem)}</b>${pos.optionDistToTpPrem != null ? ` (${pos.optionDistToTpPrem <= 0 ? 'HIT' : `₹${fmt(pos.optionDistToTpPrem)} left`})` : ''}</span>` : ''}
@@ -930,7 +965,7 @@ function renderTradeGaugeHtml(pos, { compact = false } = {}) {
           <span class="badge ${tagCls}">${esc(pos.proximityTag || side.toUpperCase())}</span>
         </span>
       </div>
-      <div class="tgBarWrap" title="SL ${fmt(sl)} (-₹${fmt(maxLossInr, 0)}) ← Entry ${fmt(entry)} (50%) → TP ${fmt(tp)} (+₹${fmt(targetProfitInr, 0)})">
+      <div class="tgBarWrap" title="SL ${fmt(sl)}${Number.isFinite(maxLossInr) ? ` (-₹${fmt(maxLossInr, 0)})` : ''} ← ${isPreview ? 'Trig' : 'Entry'} ${fmt(entry)} (50%) → TP ${fmt(tp)}${Number.isFinite(targetProfitInr) ? ` (+₹${fmt(targetProfitInr, 0)})` : ''}">
         <div class="tgTrack">
           <div class="tgZoneSl"></div>
           <div class="tgZoneTp"></div>
@@ -941,7 +976,7 @@ function renderTradeGaugeHtml(pos, { compact = false } = {}) {
       </div>
       <div class="tgDistRow mono">
         <span class="red">SL ${fmt(sl)}${Number.isFinite(maxLossInr) ? ` (-₹${fmt(maxLossInr, 0)})` : ''} · ${esc(slPtsTxt)}${Number.isFinite(inrCushionToSl) ? ` / ₹${fmt(inrCushionToSl, 0)} buf` : ''}</span>
-        <span>Ent ${fmt(entry)} · ${progLabel}</span>
+        <span>${isPreview ? 'Trig' : 'Ent'} ${fmt(entry)} · ${progLabel}</span>
         <span class="green">TP ${fmt(tp)}${Number.isFinite(targetProfitInr) && targetProfitInr > 0 ? ` (+₹${fmt(targetProfitInr, 0)})` : ''} · ${esc(tpPtsTxt)}${Number.isFinite(inrToTarget) ? ` / ₹${fmt(inrToTarget, 0)} left` : ''}</span>
       </div>
       ${optHtml}
@@ -997,12 +1032,15 @@ function renderSideRail() {
   const pfPos = (state.portfolio?.positions || []).find((p) => p.symbol === state.symbol)
   const pos = pfPos || b.position || row?.position
   if (!pos) {
-    const plan = b.tradePlan || b.armedSetup || dec.tradePlan || dec.armedSetup || row?.armedSetup
-    const opSel = b.optionPlan?.selected || null
+    const maSym = (state.status?.momentumAgents?.items || []).find((x) => x.symbol === state.symbol)
+    const maPlan = maSym?.lastResult?.triggerPrice != null ? maSym.lastResult : null
+    const plan = b.tradePlan || b.armedSetup || dec.tradePlan || dec.armedSetup || row?.armedSetup || maPlan
+    const opSel = b.optionPlan?.selected || maSym?.lastResult?.optionPlan?.selected || null
+    const liveCur = maSym?.livePrice ?? row?.lastPrice ?? null
     posCard.innerHTML = `
       <div class="cardHead"><h3 class="cardTitle">Active Position — ${esc(state.symbol || '')}</h3><span class="badge b-muted">FLAT</span></div>
-      ${plan ? `<div class="small">Next Plan: <b>${esc((plan.direction || '').toUpperCase())}</b> · SL <span class="mono">${fmt(plan.stopLoss)}</span> · TP <span class="mono">${fmt(plan.target1 || plan.takeProfit)}</span></div>` : '<div class="small muted">No open position on this symbol.</div>'}
-      ${opSel ? `<div class="small blue mono" style="margin-top:4px">Pick: <b>${esc(opSel.strikeName)}</b> · Entry <b>₹${fmt(opSel.estPremium)}</b> · Opt SL <b>₹${fmt(opSel.optionSlPrem)}</b> · Opt TP <b>₹${fmt(opSel.optionTpPrem)}</b></div>` : ''}
+      ${plan && plan.stopLoss != null && (plan.target1 != null || plan.takeProfit != null) ? renderTradeGaugeHtml(buildSetupPreviewPos(plan, liveCur), { isPreview: true }) : '<div class="small muted">No open position on this symbol.</div>'}
+      ${opSel ? `<div class="small blue mono" style="margin-top:6px">Pick: <b>${esc(opSel.strikeName)}</b> · Entry <b>₹${fmt(opSel.estPremium)}</b> · Opt SL <b>₹${fmt(opSel.optionSlPrem)}</b> · Opt TP <b>₹${fmt(opSel.optionTpPrem)}</b></div>` : ''}
     `
   } else {
     const posObj = { ...pos, ...(pfPos || {}) }

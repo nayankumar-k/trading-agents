@@ -477,6 +477,24 @@ await test('Agent enforces dailyMaxLossInr hard stop, resets via resetSessionPnl
     const capHit = checkStopTarget(openPos, { t: nowBarTime, open: openPos.entryPrice, high: openPos.entryPrice + 50, low: openPos.entryPrice, close: openPos.entryPrice + 50 }, openPos.entryPrice + 50, { maxProfitPerTradeInr: 2500, liveMtm: 2600 })
     assert.ok(capHit && capHit.reason === 'MAX_PROFIT_CAP')
 
+    // 4) Zero (0) edge case: setting all 5 Risk Hard-Stops & Profit Limits to 0 NEVER blocks entries or triggers profit cap
+    cfg.risk.dailyMaxLossInr = 0
+    cfg.risk.dailyMaxLossPct = 0
+    cfg.risk.maxDailyLosses = 0
+    cfg.risk.minExpectedProfitInr = 0
+    cfg.risk.maxProfitPerTradeInr = 0
+    store.upsertLedger({
+      id: 'huge-loss-zero-check', symbol: 'GOLD', direction: 'long', status: 'closed',
+      entryAt: new Date(Date.now() - 10_000).toISOString(),
+      exitAt: new Date().toISOString(),
+      entryPrice: 25000, exitPrice: 24000, qty: 15, netPnl: -15000
+    })
+    assert.equal(agent.checkEntryGuards(cfg.symbols[0], new Date()), null, 'zero day limits must not block entries')
+    assert.equal(checkStopTarget(openPos, { t: nowBarTime, open: openPos.entryPrice, high: openPos.entryPrice + 1, low: openPos.entryPrice - 1, close: openPos.entryPrice }, openPos.entryPrice, { maxProfitPerTradeInr: 0, liveMtm: 99999 }), null, 'zero maxProfitPerTradeInr must not prematurely exit')
+    store.setPosition('GOLD', null)
+    const zeroEntry = await agent.emitEntry(cfg.symbols[0], bars, null, { close: 3800, atr: 5, direction: 'long', t: nowBarTime }, new Date(), { score: 90 })
+    assert.ok(zeroEntry?.ok && zeroEntry?.position, 'zero minExpectedProfitInr must allow entry cleanly')
+
     agent.momentumAgents.stopAllTimers()
   } finally {
     rmSync(dir, { recursive: true, force: true })
