@@ -161,6 +161,7 @@
       <span id="nextPollText" class="muted small mono"></span>
     </div>
     <div class="controls">
+      <button id="momoHeaderBtn" class="btn" onclick="openAgentsTab()" title="Open Per-Symbol 1m Agents Dashboard">⚡ 1m Agents: 0</button>
       <button id="focusPillBtn" class="btn" style="display:none" onclick="toggleFocus(null)" title="Clear dedicated focus">🎯 Focus: — ✕</button>
       <span id="aiPill" class="pill muted"><span class="dot"></span><span id="aiPillText">AI</span></span>
       <button id="aiModeBtn" class="btn" onclick="cycleAiMode()" title="Cycle AI Gate Mode">AI: VETO</button>
@@ -194,6 +195,7 @@
             <span id="chartSymTitle" style="font-size:15px;font-weight:800">NIFTY50</span>
             <span id="mktBadge" class="badge b-muted">—</span>
             <button id="focusBtn" class="btn" style="padding:4px 9px;font-size:11px" onclick="toggleFocus(state.symbol)">🎯 Focus</button>
+            <button id="momoSymBtn" class="btn" style="padding:4px 9px;font-size:11px" onclick="toggleMomoAgent(state.symbol)" title="Toggle 1-minute pre-momentum agent for this symbol">⚡ 1m Agent</button>
             <div class="segGroup" id="tfGroup">
               <button class="segBtn active" data-tf="1m">1m</button>
               <button class="segBtn" data-tf="5m">5m</button>
@@ -257,6 +259,7 @@
       <div class="tabsHeader" id="drawerTabs">
         <div class="tabBtns">
           <button class="tabBtn active" data-tab="trades">Trades &amp; Positions</button>
+          <button class="tabBtn" data-tab="agents">⚡ Agents (1m) <span id="agentsActiveBadge" class="badge b-green" style="display:none">0</span></button>
           <button class="tabBtn" data-tab="brain">AI Brain &amp; Playbook</button>
           <button class="tabBtn" data-tab="alerts">Alerts <span id="alertBadge" class="badge b-amber" style="display:none">0</span></button>
           <button class="tabBtn" data-tab="logs">Logs &amp; Backtest</button>
@@ -416,6 +419,25 @@ function renderHeader() {
     fBtn.textContent = isThis ? '🎯 Focused (Turn OFF)' : (fSym ? `🎯 Switch Focus → ${state.symbol || ''}` : `🎯 Focus on ${state.symbol || ''}`)
     fBtn.className = `btn ${isThis ? 'active' : ''}`
   }
+  const ma = st.momentumAgents || {}
+  const activeAgents = Number(ma.activeCount) || 0
+  const mHdrBtn = document.getElementById('momoHeaderBtn')
+  if (mHdrBtn) {
+    mHdrBtn.textContent = `⚡ 1m Agents: ${activeAgents}`
+    mHdrBtn.className = `btn ${activeAgents > 0 ? 'active' : ''}`
+  }
+  const mBadge = document.getElementById('agentsActiveBadge')
+  if (mBadge) {
+    mBadge.textContent = activeAgents
+    mBadge.style.display = activeAgents > 0 ? 'inline-block' : 'none'
+  }
+  const mSymBtn = document.getElementById('momoSymBtn')
+  if (mSymBtn) {
+    const symAgent = (ma.items || []).find((x) => x.symbol === state.symbol)
+    const on = Boolean(symAgent?.enabled)
+    mSymBtn.textContent = on ? '⏹ 1m Agent: ON' : '⚡ Start 1m Agent'
+    mSymBtn.className = `btn ${on ? 'active' : ''}`
+  }
   const modSel = document.getElementById('aiModelSelect')
   if (modSel) {
     const opts = [...new Set([ai.activeModel || ai.model || 'qwen2.5:1.5b', ...(ai.models || []).map((m) => m.name), ai.geminiModel || 'gemini-3.6-flash'].filter(Boolean))]
@@ -476,11 +498,16 @@ function renderKpis() {
 function renderScanner() {
   const grid = document.getElementById('scannerGrid')
   const fSym = state.status?.focusSymbol || null
+  const momoMap = new Map(((state.status?.momentumAgents?.items) || []).map((m) => [m.symbol, m]))
   grid.innerHTML = state.scanner.map((s) => {
     const sel = s.symbol === state.symbol ? 'selected' : ''
     const isFocused = Boolean(fSym && fSym === s.symbol)
     const isClosed = s.marketStatus !== 'open'
     const armed = !isClosed && s.armedSetup ? 'armed' : ''
+    const ma = momoMap.get(s.symbol)
+    const maOn = Boolean(ma?.enabled)
+    const maPhase = ma?.lastResult?.phase
+    const maScore = ma?.lastResult?.ignitionScore
     const dir = String(s.directionBias || 'neutral').toUpperCase()
     const score = s.effectiveScore ?? s.score ?? 0
     const mktLabel = s.marketLabel || (s.marketReason === 'closed_holiday' ? 'HOLIDAY' : s.marketReason === 'closed_weekend' ? 'WEEKEND' : 'CLOSED')
@@ -491,7 +518,7 @@ function renderScanner() {
     const subLeft = isClosed ? esc(s.nextOpenText || 'Market closed') : esc(s.focusDossier?.stage || s.regime || 'WAIT')
     const dim = isClosed ? 0.72 : (fSym && !isFocused ? 0.58 : 1)
     return `
-      <div class="scanCard ${sel} ${armed}" style="opacity:${dim};${isFocused ? 'border-color:#a78bfa' : ''}" onclick="selectSymbol('${s.symbol}')">
+      <div class="scanCard ${sel} ${armed}" style="opacity:${dim};${isFocused ? 'border-color:#a78bfa' : maOn ? 'border-color:rgba(34,197,94,0.45)' : ''}" onclick="selectSymbol('${s.symbol}')">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <strong>${esc(s.symbol)}</strong>
           ${badgeHtml}
@@ -500,6 +527,10 @@ function renderScanner() {
         <div class="small muted" style="margin-top:3px;display:flex;justify-content:space-between">
           <span>${subLeft}</span>
           ${posTag}
+        </div>
+        <div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <button class="btn ${maOn ? 'active' : ''}" style="padding:2px 7px;font-size:10.5px" onclick="event.stopPropagation();toggleMomoAgent('${s.symbol}')">${maOn ? '⏹ 1m ON' : '▶ 1m'}</button>
+          <span class="small mono ${maPhase === 'IGNITION' ? 'green' : maPhase === 'PRE_MOMENTUM' ? 'amber' : 'muted'}">${ma?.running ? 'Scanning…' : (maPhase && maOn ? `${maPhase} ${maScore ?? ''}` : (maOn ? 'Armed 60s' : '1m idle'))}</span>
         </div>
       </div>
     `
@@ -620,6 +651,81 @@ function renderDrawer() {
         </tr>`).join('') || '<tr><td colspan="5" class="muted">No closed trades yet.</td></tr>'}
       </tbody></table>
     `
+  } else if (state.tab === 'agents') {
+    const ma = state.status?.momentumAgents || { items: [], activeCount: 0, totalRuns: 0, totalAlerts: 0, minIgnitionScore: 65 }
+    const items = ma.items || []
+    const indices = items.filter((i) => i.type === 'index')
+    const commodities = items.filter((i) => i.type !== 'index')
+    const renderAgentCard = (a) => {
+      const r = a.lastResult || {}
+      const ai = r.aiConfirm || null
+      const phase = r.phase || (a.enabled ? 'ARMED' : 'IDLE')
+      const dir = String(r.direction || 'neutral').toUpperCase()
+      const nextSec = a.nextRunAt ? Math.max(0, Math.round((Date.parse(a.nextRunAt) - Date.now()) / 1000)) : null
+      const pCls = phase === 'IGNITION' ? 'b-green' : phase === 'PRE_MOMENTUM' ? 'b-amber' : phase === 'COILING' ? 'b-blue' : 'b-muted'
+      const aiCls = !ai ? 'b-muted' : ai.verdict === 'APPROVE' ? 'b-green' : ai.verdict === 'VETO' ? 'b-red' : ai.verdict === 'CAUTION' ? 'b-amber' : 'b-muted'
+      return `
+        <div style="background:#0b111c;border:1px solid ${a.enabled ? 'rgba(34,197,94,0.45)' : 'var(--border)'};border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:6px">
+              <strong style="font-size:13.5px;cursor:pointer" onclick="selectSymbol('${a.symbol}')">${esc(a.symbol)}</strong>
+              <span class="badge ${a.enabled ? 'b-green' : 'b-muted'}">${a.enabled ? '1m ACTIVE' : 'STOPPED'}</span>
+              ${a.running ? '<span class="badge b-blue">SCANNING...</span>' : ''}
+            </div>
+            <div style="display:flex;gap:5px">
+              <button class="btn ${a.enabled ? 'danger' : 'primary'}" style="padding:3px 9px;font-size:11px" onclick="toggleMomoAgent('${a.symbol}')">${a.enabled ? '⏹ Stop' : '▶ Start 1m'}</button>
+              <button class="btn" style="padding:3px 9px;font-size:11px" onclick="runMomoNow('${a.symbol}')" title="Run immediate 1m pre-momentum + LLM check">⚡ Scan Now</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <span class="badge ${pCls}">${esc(phase)}</span>
+            ${r.direction && r.direction !== 'neutral' ? `<span class="badge ${dir === 'LONG' ? 'b-green' : 'b-red'}">${dir}</span>` : ''}
+            ${r.ignitionScore != null ? `<span class="badge b-violet">Ignition ${r.ignitionScore}/100</span>` : ''}
+            ${r.price != null ? `<span class="mono small">Spot ${fmt(r.price)}</span>` : ''}
+          </div>
+          ${r.triggerPrice != null ? `<div class="small mono muted">Trig <b>${fmt(r.triggerPrice)}</b> · SL ${fmt(r.stopLoss)} · T1 ${fmt(r.target1)} · T2 ${fmt(r.target2)}${r.optionHint ? ` · <span class="blue">${esc(r.optionHint)}</span>` : ''}</div>` : ''}
+          ${(r.signals || []).length ? `<div style="display:flex;gap:4px;flex-wrap:wrap">${r.signals.slice(0, 5).map((sg) => `<span class="badge b-muted">${esc(sg)}</span>`).join('')}</div>` : '<div class="small muted">Click Start 1m or Scan Now to inspect 1-minute coil &amp; momentum.</div>'}
+          ${ai ? `<div style="padding:7px 9px;border-radius:7px;background:var(--panel);border:1px solid var(--border2)" class="small">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:3px">
+              <span><b>LLM Confirm:</b> <span class="badge ${aiCls}">${esc(ai.verdict)}</span></span>
+              <span class="mono muted">${esc(ai.model || 'quant')}${ai.latencyMs ? ` · ${ai.latencyMs}ms` : ''}</span>
+            </div>
+            <div>${esc(ai.thesis || '')}</div>
+            ${ai.invalidation ? `<div class="muted mono" style="margin-top:2px">Invalidation: ${esc(ai.invalidation)}</div>` : ''}
+          </div>` : ''}
+          <div class="small muted mono" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+            <span>Scans:${a.runsCount || 0} · Alerts:${a.alertsSent || 0}${r.notified ? ' · 🔔 Sent' : ''}</span>
+            <span>${a.lastRunAt ? `Last ${esc(a.lastRunAt.slice(11, 19))}Z` : 'Never'}${nextSec != null ? ` · Next <span class="momoCountdown" data-next="${esc(a.nextRunAt)}">${nextSec}s</span>` : ''}</span>
+          </div>
+          ${a.lastError ? `<div class="small red">Err: ${esc(a.lastError)}</div>` : ''}
+        </div>
+      `
+    }
+    body.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:#0b111c;border:1px solid var(--border2);border-radius:9px">
+        <div>
+          <div style="font-weight:700;font-size:13px">Per-Symbol 1-Minute Pre-Momentum Agents</div>
+          <div class="small muted">Runs every 60s per armed symbol to spot BB squeeze, EMA compression, coil &amp; volume ignition before breakout — confirms via LLM, then alerts Telegram + UI.</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label class="small muted">Min Score:
+            <select class="input" style="padding:4px 7px;font-size:11px;margin-left:4px" onchange="setMomoThreshold(this.value)">
+              ${[55, 60, 65, 70, 75].map((v) => `<option value="${v}" ${(ma.minIgnitionScore || 65) === v ? 'selected' : ''}>${v}/100</option>`).join('')}
+            </select>
+          </label>
+          <button class="btn primary" style="padding:5px 11px;font-size:11.5px" onclick="bulkMomoAgents('start_all')">▶ Start All Open</button>
+          <button class="btn danger" style="padding:5px 11px;font-size:11.5px" onclick="bulkMomoAgents('stop_all')">⏹ Stop All</button>
+        </div>
+      </div>
+      <div class="small muted" style="margin-bottom:6px">Indian Indices (${indices.length})</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:10px;margin-bottom:14px">
+        ${indices.map(renderAgentCard).join('')}
+      </div>
+      <div class="small muted" style="margin-bottom:6px">Commodities (${commodities.length})</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:10px">
+        ${commodities.map(renderAgentCard).join('')}
+      </div>
+    `
   } else if (state.tab === 'brain') {
     const pb = state.playbook || { playbook: [], shadows: [], calibration: {} }
     const brain = state.status?.aiBrain || {}
@@ -681,10 +787,14 @@ function renderDrawer() {
       </div>
     `
   } else if (state.tab === 'alerts') {
-    body.innerHTML = state.alerts.length ? state.alerts.slice(0, 20).map((a) => `
+    body.innerHTML = state.alerts.length ? state.alerts.slice(0, 25).map((a) => `
       <div style="padding:8px 10px;border-bottom:1px solid var(--border)">
-        <div style="display:flex;justify-content:space-between"><b>${esc(a.headline)}</b><span class="small muted mono">${esc((a.createdAt || '').slice(11, 19))}</span></div>
-        <div class="small muted">${esc(a.summary)}</div>
+        <div style="display:flex;justify-content:space-between;gap:8px">
+          <span><span class="badge ${a.kind === 'PRE_MOMENTUM' ? 'b-violet' : a.kind === 'ENTRY' ? 'b-green' : 'b-blue'}">${esc(a.kind)}</span> <b>${esc(a.headline)}</b></span>
+          <span class="small muted mono">${esc((a.createdAt || '').slice(11, 19))}</span>
+        </div>
+        <div class="small muted" style="margin-top:3px">${esc(a.summary)}</div>
+        ${a.aiThesis ? `<div class="small" style="margin-top:2px">AI (${esc(a.aiVerdict)}): ${esc(a.aiThesis)}</div>` : ''}
       </div>
     `).join('') : '<div class="small muted">No alerts yet.</div>'
   } else if (state.tab === 'logs') {
@@ -833,6 +943,48 @@ async function refreshAll() {
 }
 
 window.selectSymbol = (sym) => { state.symbol = sym; renderHeader(); renderScanner(); renderSideRail(); loadChart() }
+window.openAgentsTab = () => {
+  state.tab = 'agents'
+  document.querySelectorAll('#drawerTabs .tabBtn').forEach((x) => x.classList.toggle('active', x.dataset.tab === 'agents'))
+  renderDrawer()
+  document.getElementById('drawerTabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+window.toggleMomoAgent = async (sym) => {
+  if (!sym) return
+  const cur = (state.status?.momentumAgents?.items || []).find((x) => x.symbol === sym)
+  const turningOn = !cur?.enabled
+  try {
+    toast(turningOn ? `Starting 1m Agent: ${sym}` : `Stopping 1m Agent: ${sym}`, turningOn ? 'Scanning every 1m for pre-momentum + LLM confirmation...' : 'Watcher stopped')
+    await api(turningOn ? '/api/momentum-agents/start' : '/api/momentum-agents/stop', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbol: sym })
+    })
+    await refreshAll()
+  } catch (e) { showError(e.message) }
+}
+window.runMomoNow = async (sym) => {
+  if (!sym) return
+  try {
+    toast(`Scanning ${sym} (1m)`, 'Checking squeeze, volume coil & LLM confirmation...')
+    const r = await api('/api/momentum-agents/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbol: sym }) })
+    const res = r?.agent?.lastResult
+    if (res) toast(`${sym}: ${res.phase} (${res.ignitionScore || 0}/100)`, res.aiConfirm ? `AI ${res.aiConfirm.verdict}: ${res.aiConfirm.thesis}` : (res.signals || []).slice(0, 2).join(' · '))
+    await refreshAll()
+  } catch (e) { showError(e.message) }
+}
+window.bulkMomoAgents = async (action) => {
+  try {
+    const r = await api('/api/momentum-agents/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) })
+    toast(action === 'start_all' ? 'All Open 1m Agents Started' : 'All 1m Agents Stopped', action === 'start_all' ? `Armed: ${(r.started || []).join(', ') || 'none open now'}` : 'Stopped all watchers')
+    await refreshAll()
+  } catch (e) { showError(e.message) }
+}
+window.setMomoThreshold = async (val) => {
+  try {
+    await api('/api/momentum-agents/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ minIgnitionScore: Number(val) }) })
+    toast('1m Threshold Updated', `Min ignition score set to ${val}/100`)
+    await refreshAll()
+  } catch (e) { showError(e.message) }
+}
 window.toggleFocus = async (sym) => {
   const cur = state.status?.focusSymbol || null
   const target = (sym === null || (sym && cur === sym)) ? null : sym
@@ -991,12 +1143,28 @@ es.addEventListener('alert', (ev) => {
   b.style.display = 'inline-block'
   refreshAll().catch(() => {})
 })
+es.addEventListener('tick', (ev) => {
+  try {
+    const t = JSON.parse(ev.data)
+    if (t.momentumAgents && state.status) {
+      state.status.momentumAgents = t.momentumAgents
+      renderHeader()
+      renderScanner()
+      if (state.tab === 'agents') renderDrawer()
+    }
+  } catch {}
+})
 
 setInterval(() => {
   const np = state.status?.nextPollAt
-  if (!np) return
-  const s = Math.max(0, Math.round((Date.parse(np) - Date.now()) / 1000))
-  document.getElementById('nextPollText').textContent = `Next ${s}s`
+  if (np) {
+    const s = Math.max(0, Math.round((Date.parse(np) - Date.now()) / 1000))
+    document.getElementById('nextPollText').textContent = `Next ${s}s`
+  }
+  document.querySelectorAll('.momoCountdown').forEach((el) => {
+    const nxt = Date.parse(el.dataset.next || '')
+    if (Number.isFinite(nxt)) el.textContent = `${Math.max(0, Math.round((nxt - Date.now()) / 1000))}s`
+  })
 }, 1000)
 
 refreshAll().catch((e) => showError(e.message))

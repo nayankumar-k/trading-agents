@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node index.js",
-    "test": "node tests/ta.test.js && node tests/sizing.test.js && node tests/agent.test.js && node tests/learner.test.js && node tests/orchestrator.test.js"
+    "test": "node tests/ta.test.js && node tests/sizing.test.js && node tests/agent.test.js && node tests/learner.test.js && node tests/orchestrator.test.js && node tests/momentum-agents.test.js"
   },
   "engines": {
     "node": ">=18"
