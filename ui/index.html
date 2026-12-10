@@ -294,10 +294,9 @@
               <option value="OFF">Gate: OFF</option>
             </select>
             <select id="aiProviderSelect" class="input" style="padding:4px 7px;font-size:11px" onchange="setAiProvider(this.value)">
-              <option value="auto">Auto (Primary → Gemini)</option>
-              <option value="nvidia">Hermes (NVIDIA NIM)</option>
+              <option value="auto">Auto (NVIDIA NIM → Gemini)</option>
+              <option value="nvidia">NVIDIA NIM (Primary)</option>
               <option value="gemini">Gemini (Secondary)</option>
-              <option value="ollama">Ollama (Local)</option>
             </select>
             <select id="aiModelSelect" class="input" style="padding:4px 7px;font-size:11px" onchange="setAiModel(this.value)"></select>
             <button class="btn primary" style="padding:4px 10px;font-size:11px" onclick="analyzeNow()">Review Setup</button>
@@ -382,41 +381,36 @@
         </div>
         <div style="padding:10px;border-radius:8px;background:#0b111c;border:1px solid var(--border2);display:flex;flex-direction:column;gap:8px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-            <span class="small" style="font-weight:700;color:#f1f5f9">AI Brain: Hermes (NVIDIA NIM) &amp; Secondary Gemini</span>
+            <span class="small" style="font-weight:700;color:#f1f5f9">AI Brain: NVIDIA NIM &amp; Secondary Gemini</span>
             <span id="aiKeysStatusText" class="small mono muted"></span>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
             <label class="small muted">Primary AI Provider
               <select id="aiSettingsProviderSelect" class="input" style="width:100%;margin-top:3px">
-                <option value="nvidia">Hermes · NVIDIA NIM (Primary → Gemini)</option>
+                <option value="nvidia">NVIDIA NIM (Primary → Gemini)</option>
                 <option value="auto">Auto (NIM if key set → Gemini)</option>
                 <option value="gemini">Gemini Only</option>
-                <option value="ollama">Ollama Local (→ Gemini)</option>
               </select>
             </label>
             <label class="small muted">Cloud Timeout (seconds)
               <input id="nvidiaTimeoutSecInput" type="number" min="10" max="120" step="5" class="input" placeholder="35" style="width:100%;margin-top:3px" />
             </label>
-            <label class="small muted" style="grid-column:1 / -1">NVIDIA NIM / Hermes API Base URL
-              <input id="nvidiaBaseUrlInput" list="nvidiaBaseUrlPresets" class="input" placeholder="https://integrate.api.nvidia.com/v1" style="width:100%;margin-top:3px" />
-              <datalist id="nvidiaBaseUrlPresets">
-                <option value="https://integrate.api.nvidia.com/v1"></option>
-                <option value="http://host.docker.internal:8642/v1"></option>
-              </datalist>
+            <label class="small muted" style="grid-column:1 / -1">NVIDIA NIM API Base URL
+              <input id="nvidiaBaseUrlInput" class="input" placeholder="https://integrate.api.nvidia.com/v1" style="width:100%;margin-top:3px" />
             </label>
             <label class="small muted" style="grid-column:1 / -1">NVIDIA NIM API Key (Free tier via build.nvidia.com)
               <input id="nvidiaKeyInput" type="password" class="input" placeholder="nvapi-... (leave blank to keep saved)" style="width:100%;margin-top:3px" />
             </label>
-            <label class="small muted" style="grid-column:1 / -1">NIM Free Model / Hermes Model
-              <input id="nvidiaModelInput" list="nvidiaModelPresets" class="input" placeholder="meta/llama-3.3-70b-instruct or nousresearch/hermes-3-llama-3.1-405b" style="width:100%;margin-top:3px" />
+            <label class="small muted" style="grid-column:1 / -1">NVIDIA NIM Free Model
+              <input id="nvidiaModelInput" list="nvidiaModelPresets" class="input" placeholder="thinkingmachines/inkling-2-mini" style="width:100%;margin-top:3px" />
               <datalist id="nvidiaModelPresets">
+                <option value="thinkingmachines/inkling-2-mini"></option>
+                <option value="nvidia/nemotron-3.5-lightning-30b-a3b"></option>
+                <option value="nvidia/nemotron-3.5-super-vl-120b-a12b"></option>
+                <option value="nvidia/nemotron-3-ultra-550b-a55b"></option>
                 <option value="meta/llama-3.3-70b-instruct"></option>
-                <option value="nvidia/llama-3.3-nemotron-super-49b-v1.5"></option>
                 <option value="qwen/qwen2.5-72b-instruct"></option>
                 <option value="deepseek-ai/deepseek-r1"></option>
-                <option value="nousresearch/hermes-3-llama-3.1-405b"></option>
-                <option value="nousresearch/hermes-3-llama-3.1-70b"></option>
-                <option value="hermes-agent"></option>
               </datalist>
             </label>
             <label class="small muted">Secondary Gemini API Key
@@ -433,7 +427,6 @@
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
             <button class="btn primary" onclick="saveAiCloudSettings()">Save &amp; Test AI Connection</button>
-            <button class="btn" onclick="window.open('http://' + location.hostname + ':9119', '_blank')">🌐 Open Desktop Hermes WebUI (:9119)</button>
           </div>
         </div>
         <div>
@@ -600,7 +593,7 @@ function renderHeader() {
   const ai = state.aiStatus || st.ai || {}
   const aiPill = document.getElementById('aiPill')
   aiPill.className = `pill ${ai.ok === false ? 'err' : 'live'}`
-  const provLabel = (ai.provider === 'nvidia' || ai.effectivePrimary === 'nvidia') && !ai.fallbackActive ? 'HERMES·NIM' : (ai.provider || ai.effectivePrimary || 'AI').toUpperCase()
+  const provLabel = (ai.provider === 'nvidia' || ai.effectivePrimary === 'nvidia') && !ai.fallbackActive ? 'NIM' : (ai.provider || ai.effectivePrimary || 'AI').toUpperCase()
   const modLabel = String(ai.activeModel || ai.model || '—').split('/').pop()
   document.getElementById('aiPillText').textContent = `${provLabel} · ${modLabel}${ai.hasGeminiKey && provLabel !== 'GEMINI' ? ' + Gemini' : ''}`
 
@@ -641,11 +634,11 @@ function renderHeader() {
   }
   const provSel = document.getElementById('aiProviderSelect')
   if (provSel && !provSel.matches(':focus')) {
-    provSel.value = ai.provider && ['auto', 'nvidia', 'gemini', 'ollama'].includes(ai.provider) ? ai.provider : (ai.effectivePrimary || 'auto')
+    provSel.value = ai.provider && ['auto', 'nvidia', 'gemini'].includes(ai.provider) ? ai.provider : (ai.effectivePrimary === 'gemini' ? 'gemini' : 'nvidia')
   }
   const modSel = document.getElementById('aiModelSelect')
   if (modSel) {
-    const nimPresets = ai.defaultNvidiaModels || ['nousresearch/hermes-3-llama-3.1-405b', 'nousresearch/hermes-3-llama-3.1-70b', 'meta/llama-3.3-70b-instruct', 'qwen/qwen2.5-72b-instruct']
+    const nimPresets = ai.defaultNvidiaModels || ['thinkingmachines/inkling-2-mini', 'nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'meta/llama-3.3-70b-instruct', 'qwen/qwen2.5-72b-instruct']
     const opts = [...new Set([ai.activeModel || ai.model, ai.nvidiaModel, ...nimPresets, ...(ai.models || []).map((m) => m.name), ai.geminiModel || 'gemini-3.6-flash', 'gemini-2.5-flash'].filter(Boolean))]
     modSel.innerHTML = opts.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')
     modSel.value = ai.activeModel || ai.model || opts[0]
@@ -1687,11 +1680,11 @@ function syncRiskSettingsModal() {
 function syncAiSettingsModal() {
   const ai = state.aiStatus || state.status?.ai || {}
   const prov = document.getElementById('aiSettingsProviderSelect')
-  if (prov && !prov.matches(':focus')) prov.value = ai.provider === 'hermes' ? 'nvidia' : (ai.effectivePrimary || ai.provider || 'nvidia')
+  if (prov && !prov.matches(':focus')) prov.value = ['auto', 'nvidia', 'gemini'].includes(ai.provider) ? ai.provider : (ai.effectivePrimary === 'gemini' ? 'gemini' : 'nvidia')
   const nimBase = document.getElementById('nvidiaBaseUrlInput')
   if (nimBase && !nimBase.matches(':focus')) nimBase.value = ai.nvidiaBaseUrl || 'https://integrate.api.nvidia.com/v1'
   const nimMod = document.getElementById('nvidiaModelInput')
-  if (nimMod && !nimMod.matches(':focus')) nimMod.value = ai.nvidiaModel || 'nousresearch/hermes-3-llama-3.1-405b'
+  if (nimMod && !nimMod.matches(':focus')) nimMod.value = ai.nvidiaModel || 'thinkingmachines/inkling-2-mini'
   const nimSec = document.getElementById('nvidiaTimeoutSecInput')
   if (nimSec && !nimSec.matches(':focus')) nimSec.value = Math.round((Number(ai.nvidiaTimeoutMs) || 35000) / 1000)
   const gemMod = document.getElementById('geminiModelInput')
