@@ -18,22 +18,6 @@ services:
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
     command: ["gateway", "run"]
 
-  hermes-dashboard:
-    image: nousresearch/hermes-agent:stable
-    container_name: hermes-dashboard
-    restart: unless-stopped
-    network_mode: host
-    depends_on:
-      - hermes
-    volumes:
-      - ./hermes-data:/opt/data
-    environment:
-      - HERMES_UID=${HERMES_UID:-1000}
-      - HERMES_GID=${HERMES_GID:-1000}
-      - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_USER:-admin}
-      - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_PASS:-hermes123}
-    command: ["dashboard", "--host", "0.0.0.0", "--port", "9119", "--no-open", "--skip-build"]
-
   trading-agent:
     build: .
     image: trading-agents:latest
