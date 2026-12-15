@@ -501,4 +501,58 @@ await test('Agent enforces dailyMaxLossInr hard stop, resets via resetSessionPnl
   }
 })
 
+await test('detectPreMomentum blocks PA wick traps, opposing S/R barriers during breakout piercing, and AI=OFF low-score bypass', async () => {
+  // 1) Long breakout piercing directly below PDH or SUPPLY must still be blocked unless PA cleanly clears above barrier
+  const barsLong = makeSqueezeBreakout1mBars() // close=25018, high=25019
+  const detBlockedRes = detectPreMomentum(barsLong, {
+    symbol: 'NIFTY50',
+    minIgnitionScore: 65,
+    keyLevels: { pdh: 25021, r1: 25022 }
+  })
+  assert.ok(detBlockedRes.signals.some((s) => s.startsWith('Blocked by PDH')), `expected PDH block even on piercing, got ${detBlockedRes.signals.join(', ')}`)
+
+  // 2) Shooting star / upper wick trap (long) or hammer lower wick (short) blocks PA trap
+  const wickTrapBars = makeSqueezeBreakout1mBars()
+  wickTrapBars[wickTrapBars.length - 1] = {
+    ...wickTrapBars[wickTrapBars.length - 1],
+    open: 25011, high: 25035, low: 25010, close: 25014 // huge upper rejection wick, closes near low
+  }
+  const detWick = detectPreMomentum(wickTrapBars, { symbol: 'NIFTY50', minIgnitionScore: 65 })
+  assert.ok(detWick.signals.some((s) => s.includes('Blocked by PA wick rejection')), `expected PA wick trap block, got ${detWick.signals.join(', ')}`)
+
+  // 3) AI=OFF must NOT allow sub-tradeMinScore triggers to bypass tradeMinScore
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'momo-aioff-'))
+  try {
+    const store = new Store(path.join(dir, 'state.json'))
+    const cfg = {
+      symbols: [{ id: 'GOLD', type: 'commodity', currency: 'INR', hours: { open: '00:00', close: '23:59', tz: '+00:00' }, holidays: [] }],
+      wallet: { startingEquity: 100000, currency: 'INR', riskPerTradePercent: 2, maxLeverage: 3, optionMode: false },
+      risk: { stopLossPct: 2, takeProfitPct: 4, stopAtrMult: 2, takeProfitRMult: 2, minStopPct: 0.25, maxOpenPositions: 1, autoExecute: true, minCommodityExpectedRoiPct: 0.1, minExpectedProfitInr: 10 },
+      charges: { brokerFlatFee: 40, exchangePct: 0.05, sttPct: 0.025, gstPct: 18 },
+      monitoring: { skipOutsideHours: false },
+      ai: { mode: 'OFF' }
+    }
+    const notify = new NotificationHub({ config: cfg, store })
+    const subThresholdBars = makeSqueezeBreakout1mBars()
+    // Remove 3-bar coil, volume surge, and PA impulse so setup scores ~70-80 (below tradeMinScore=95)
+    for (let j = subThresholdBars.length - 5; j < subThresholdBars.length - 1; j++) {
+      subThresholdBars[j].low = 24995 - (j % 2) * 3
+    }
+    subThresholdBars[subThresholdBars.length - 1] = {
+      ...subThresholdBars[subThresholdBars.length - 1],
+      open: 25012, high: 25015, low: 25010, close: 25013.2, volume: 700
+    }
+    const provider = { getResearchBars: async () => ({ bars: subThresholdBars, interval: '1m' }), getUsdInr: async () => ({ rate: 1, live: true }) }
+    const ai = { mode: 'OFF', model: 'quant', analyzeSetup: async () => ({ status: 'OFF', verdict: 'APPROVE' }), reviewClosedTrade: async () => null }
+    const agent = new Agent({ config: cfg, store, provider, ai, notify })
+    // Force tradeMinScore=95 higher than ~86 setup score so AI=OFF cannot sneak it through
+    agent.momentumAgents.setSettings({ minIgnitionScore: 60, tradeMinScore: 95, quantFastTrackScore: 99 })
+    const r = await agent.momentumAgents.runSymbol('GOLD', { manual: true })
+    assert.equal(r.agent.lastResult.tradeExecuted, false, `AI=OFF must respect tradeMinScore=95, got ${r.agent.lastResult.tradeStatus}`)
+    agent.momentumAgents.stopAllTimers()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 console.log(`\n${passed} momentum-agent tests passed`)
