@@ -44,7 +44,8 @@ await test('buildOptionChain & selectOptimalOptionStrike pick right CE/PE inside
     remainingCash: 80000,
     tradeRiskBudget: 1200,
     maxOptionRiskOverBudgetMult: 2.2,
-    isFastMomentum: false
+    isFastMomentum: false,
+    now: new Date('2026-12-10T05:00:00Z')
   })
   assert.ok(chain && chain.calls.length === 6 && chain.puts.length === 6)
   assert.equal(chain.lotSize, 20)

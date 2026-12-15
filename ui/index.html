@@ -552,6 +552,19 @@ let equityChart = null, equitySeries = null
 const fmt = (n, d = 2) => Number.isFinite(Number(n)) ? Number(n).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }) : '—'
 const inr = (n) => Number.isFinite(Number(n)) ? `${Number(n) < 0 ? '-' : ''}₹${fmt(Math.abs(Number(n)), 2)}` : '—'
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]))
+const fmtIst = (iso) => {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return String(iso)
+  return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true })
+}
+const fmtDur = (fromIso, toIso = null) => {
+  const t1 = Date.parse(fromIso || '')
+  const t2 = toIso ? Date.parse(toIso) : Date.now()
+  if (!Number.isFinite(t1) || !Number.isFinite(t2)) return '—'
+  const mins = Math.max(0, Math.round((t2 - t1) / 60000))
+  return mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`
+}
 
 function showError(msg) {
   const el = document.getElementById('errorBanner')
@@ -1103,6 +1116,14 @@ function renderSideRail() {
       </div>
       <div class="mono ${mtmCls}" style="font-size:16px;font-weight:800;margin-bottom:6px">${inr(mtmVal)} <span class="small muted">${posObj.entryPrice ? `· Entry ${fmt(posObj.entryPrice)}` : ''}</span></div>
       ${renderTradeGaugeHtml(posObj)}
+      <div class="small muted mono" style="margin-top:8px;padding:7px 9px;border-radius:7px;background:var(--panel);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:4px 10px">
+        <span>Entered: <b style="color:var(--txt)">${esc(fmtIst(posObj.entryAt))}</b> (${esc(fmtDur(posObj.entryAt))})</span>
+        <span>Tag: <b style="color:var(--txt)">${esc(posObj.agentTag || 'AGENT')}</b>${posObj.score != null ? ` · ${posObj.score}/100` : ''}</span>
+        <span>Qty: <b style="color:var(--txt)">${fmt(posObj.qty, posObj.optionLots ? 0 : 2)}</b>${posObj.fxRate && posObj.fxRate !== 1 ? ` · FX ${fmt(posObj.fxRate, 2)}` : ''}</span>
+        <span>Used: <b style="color:var(--txt)">${inr(posObj.capitalUsed)}</b> · Risk <b class="red">${inr(posObj.riskAmount)}</b></span>
+        <span>Exp. Profit: <b class="green">${posObj.expectedProfitInr != null ? inr(posObj.expectedProfitInr) : inr(posObj.targetProfitInr)}</b></span>
+        <span>Est. Fees: <b class="amber">${inr(posObj.estCharges)}</b>${posObj.regime ? ` · ${esc(posObj.regime)}` : ''}</span>
+      </div>
     `
   }
 
@@ -1161,7 +1182,22 @@ function renderDrawer() {
     const open = state.portfolio?.positions || []
     const closed = state.portfolio?.trades || []
     const rm = state.portfolio?.riskMetrics || {}
+    const rsk = state.status?.risk || {}
+    const maxOpen = Number(rsk.maxOpenPositions) || 1
+    const maActive = (state.status?.momentumAgents?.items || []).filter((x) => x.enabled).map((x) => x.symbol)
+    const openMarkets = (state.scanner || []).filter((s) => s.marketStatus === 'open').map((s) => `${s.symbol}(${s.score ?? 0})`)
+    const skips = state.status?.recentSkips || []
+    const slotFull = open.length >= maxOpen && !rsk.rotationEnabled
     body.innerHTML = `
+      <div style="padding:8px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--border);margin-bottom:10px;display:flex;flex-direction:column;gap:4px">
+        <div class="small mono" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <span>Slots: <b class="${slotFull ? 'amber' : 'green'}">${open.length}/${maxOpen}</b>${slotFull ? ` (Locked by ${esc(open.map((p) => p.symbol).join(', '))}, Rotation OFF)` : ''}</span>
+          <span>1m Agents: <b>${maActive.length ? esc(maActive.join(', ')) : 'None ON'}</b></span>
+          <span>Open Mkts: <b class="muted">${openMarkets.length ? esc(openMarkets.join(', ')) : 'All Closed'}</b></span>
+          <span>Today: <b class="${(Number(rsk.todayPnl) || 0) >= 0 ? 'green' : 'red'}">${inr(rsk.todayPnl || 0)}</b> (${rsk.todayLosses || 0}L)</span>
+        </div>
+        ${skips.length ? `<div class="small muted mono">Last Skip: ${esc(skips[0])}</div>` : ''}
+      </div>
       ${rm.samplesCount >= 4 ? `<div class="small muted mono" style="margin-bottom:8px;display:flex;gap:12px;flex-wrap:wrap">
         <span>Sharpe: <b style="color:var(--txt)">${rm.sharpe ?? '—'}</b></span>
         <span>Sortino: <b style="color:var(--txt)">${rm.sortino ?? '—'}</b></span>
@@ -1170,29 +1206,53 @@ function renderDrawer() {
         <span>Max DD: <b class="red">${rm.maxDrawdownPct != null ? `${rm.maxDrawdownPct}%` : '—'}</b></span>
       </div>` : ''}
       <div class="small muted" style="margin-bottom:6px">Open Positions (${open.length})</div>
-      ${open.length ? `<table><thead><tr><th>Symbol &amp; Entry</th><th>Live Price &amp; Target Proximity</th><th>Used</th><th></th></tr></thead><tbody>
+      ${open.length ? `<table><thead><tr><th>Trade &amp; Entry Details</th><th>Live Price &amp; Target Proximity</th><th>Sizing, Risk &amp; Fees</th><th></th></tr></thead><tbody>
         ${open.map((p) => `<tr>
           <td>
-            <b>${esc(p.symbol)}</b> <span class="badge ${p.status === 'long' ? 'b-green' : 'b-red'}">${p.status.toUpperCase()}</span>
-            <div class="small mono muted" style="margin-top:2px">Entry ${fmt(p.entryPrice)}</div>
-            ${p.optionSymbol ? `<div class="small blue mono">${esc(p.optionSymbol)}</div>` : ''}
+            <div><b>${esc(p.symbol)}</b> <span class="badge ${p.status === 'long' ? 'b-green' : 'b-red'}">${p.status.toUpperCase()}</span>${p.agentTag ? ` <span class="badge b-blue">${esc(p.agentTag)}</span>` : ''}${p.score != null ? ` <span class="badge b-violet">${p.score}/100</span>` : ''}</div>
+            <div class="small mono muted" style="margin-top:3px">Entry: <b style="color:var(--txt)">${fmt(p.entryPrice)}</b> @ ${esc(fmtIst(p.entryAt))} (${esc(fmtDur(p.entryAt))})</div>
+            ${p.regime ? `<div class="small muted">${esc(p.regime)} · SL ${fmt(p.stopLoss)} · TP ${fmt(p.takeProfit)}</div>` : ''}
+            ${p.optionSymbol ? `<div class="small blue mono">${esc(p.optionSymbol)} · Ent ₹${fmt(p.optionEntryPrem)}</div>` : ''}
           </td>
           <td>${renderTradeGaugeHtml(p, { compact: true })}</td>
-          <td class="mono">${inr(p.capitalUsed)}</td>
+          <td class="mono small">
+            <div>Qty: <b>${fmt(p.qty, p.optionLots ? 0 : 2)}</b>${p.fxRate && p.fxRate !== 1 ? ` (FX ${fmt(p.fxRate, 2)})` : ''}</div>
+            <div>Used: <b>${inr(p.capitalUsed)}</b></div>
+            <div>Risk: <b class="red">${inr(p.riskAmount)}</b> · Fees: <span class="amber">${inr(p.estCharges)}</span></div>
+            <div>Exp. Profit: <b class="green">${p.expectedProfitInr != null ? inr(p.expectedProfitInr) : inr(p.targetProfitInr)}</b></div>
+          </td>
           <td><button class="btn danger" style="padding:3px 8px;font-size:11px" onclick="closePosition('${p.symbol}')">Close</button></td>
         </tr>`).join('')}
       </tbody></table>` : '<div class="small muted" style="margin-bottom:12px">No open positions.</div>'}
       <div class="small muted" style="margin:12px 0 6px">Recent Closed Trades (${closed.length})</div>
-      <table><thead><tr><th>Symbol</th><th>Side / Option</th><th>Spot Fill</th><th>Option Fill</th><th>Net P&amp;L</th><th>Reason</th></tr></thead><tbody>
-        ${closed.slice(0, 15).map((t) => `<tr>
-          <td><b>${esc(t.symbol)}</b></td>
-          <td>${esc(t.type || t.direction)}${t.optionSymbol ? `<div class="small blue mono">${esc(t.optionSymbol)}</div>` : ''}</td>
-          <td class="mono">${fmt(t.entryPrice)} → ${fmt(t.exitPrice)}</td>
-          <td class="mono small">${t.optionEntryPrem != null ? `₹${fmt(t.optionEntryPrem)} → ₹${fmt(t.optionExitPrem ?? t.optionEntryPrem)}` : '—'}</td>
-          <td class="mono ${(t.netPnl || 0) >= 0 ? 'green' : 'red'}">${inr(t.netPnl)} (${t.pnlPct >= 0 ? '+' : ''}${fmt(t.pnlPct, 2)}%)</td>
+      <div style="overflow:auto">
+      <table><thead><tr><th>Symbol &amp; Time (IST)</th><th>Side / Option</th><th>Spot Fill &amp; SL/TP</th><th>Qty &amp; Sizing</th><th>Gross / Fees / Net P&amp;L</th><th>Exit Reason</th></tr></thead><tbody>
+        ${closed.slice(0, 20).map((t) => `<tr>
+          <td>
+            <b>${esc(t.symbol)}</b>
+            <div class="small muted mono">${esc(fmtIst(t.entryAt))} → ${esc(fmtIst(t.exitAt))} (${esc(fmtDur(t.entryAt, t.exitAt))})</div>
+          </td>
+          <td>
+            <span class="badge ${String(t.type || t.direction) === 'long' ? 'b-green' : 'b-red'}">${esc(String(t.type || t.direction).toUpperCase())}</span>
+            ${t.optionSymbol ? `<div class="small blue mono">${esc(t.optionSymbol)}${t.optionLots ? ` (${t.optionLots}L)` : ''}</div>` : ''}
+            ${t.optionEntryPrem != null ? `<div class="small mono">Prem ₹${fmt(t.optionEntryPrem)} → ₹${fmt(t.optionExitPrem ?? t.optionEntryPrem)}</div>` : ''}
+          </td>
+          <td class="mono small">
+            <div><b>${fmt(t.entryPrice)}</b> → <b>${fmt(t.exitPrice)}</b></div>
+            ${t.stopLoss != null ? `<div class="muted">SL ${fmt(t.stopLoss)} · TP ${fmt(t.takeProfit)}</div>` : ''}
+          </td>
+          <td class="mono small">
+            <div>Qty: <b>${fmt(t.qty, t.optionLots ? 0 : 2)}</b></div>
+            <div class="muted">Val: ${inr(t.entryValue)}${t.riskAmount ? ` · Risk ${inr(t.riskAmount)}` : ''}</div>
+          </td>
+          <td class="mono small">
+            <div class="${(t.netPnl || 0) >= 0 ? 'green' : 'red'}" style="font-weight:700">${inr(t.netPnl)} (${t.pnlPct >= 0 ? '+' : ''}${fmt(t.pnlPct, 2)}%)</div>
+            <div class="muted">Gross ${inr(t.grossPnl)} · Fees ${inr(t.chargesTotal)}</div>
+          </td>
           <td class="small muted">${esc(t.exitReason || t.notes || '')}</td>
         </tr>`).join('') || '<tr><td colspan="6" class="muted">No closed trades yet.</td></tr>'}
       </tbody></table>
+      </div>
     `
   } else if (state.tab === 'brain') {
     const pb = state.playbook || { playbook: [], shadows: [], calibration: {} }
